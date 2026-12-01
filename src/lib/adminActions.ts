@@ -235,7 +235,15 @@ export async function adminSetMessageRead(id: string, isRead: boolean): Promise<
   await sql`UPDATE patient_messages SET is_read = ${!!isRead} WHERE id = ${id}`;
 }
 
-export type DashboardSession = { id: string; completed_at: string | null; sexual_activity: string | null };
+/** `comment`: the patient's free text at submission. `urgent`: 긴급 경보 detail (e.g. "기침 0→1"), `urgent_sms`: sent / error. */
+export type DashboardSession = {
+  id: string;
+  completed_at: string | null;
+  sexual_activity: string | null;
+  comment: string | null;
+  urgent: string | null;
+  urgent_sms: "sent" | "failed" | null;
+};
 export type DashboardAnswer = {
   session_id: string;
   item_id: number;
@@ -258,9 +266,11 @@ export async function adminGetPatientDashboard(patientCode: string): Promise<{
   const name = String(person?.name ?? "");
   const sex = parseSex(person?.gender);
   const sessions = await sql`
-    SELECT id, completed_at, sexual_activity FROM survey_sessions
-    WHERE patient_code = ${patientCode} AND survey_type = 'pro_ctcae' AND is_complete = TRUE
-    ORDER BY completed_at ASC
+    SELECT s.id, s.completed_at, s.sexual_activity, s.additional_comments AS comment, u.detail AS urgent,
+      CASE WHEN u.sent_at IS NOT NULL THEN 'sent' WHEN u.session_id IS NOT NULL THEN 'failed' END AS urgent_sms
+    FROM survey_sessions s LEFT JOIN urgent_alerts u ON u.session_id = s.id
+    WHERE s.patient_code = ${patientCode} AND s.survey_type = 'pro_ctcae' AND s.is_complete = TRUE
+    ORDER BY s.completed_at ASC
   `;
   if (sessions.length === 0) return { name, sex, sessions: [], answers: [] };
   const answers = await sql`

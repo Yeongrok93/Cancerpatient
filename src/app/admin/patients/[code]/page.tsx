@@ -166,6 +166,47 @@ function TimelineRow({
   );
 }
 
+/** 설문별 환자 자유의견과 긴급 경보, 최신순. Three are shown first; the rest open on request. */
+function PatientComments({ sessions }: { sessions: DashboardSession[] }) {
+  const [all, setAll] = useState(false);
+  const rows = sessions
+    .map((s, i) => ({ s, label: `${weekName(i)} (${formatWeekLabel(s.completed_at)})` }))
+    .filter(({ s }) => s.comment?.trim() || s.urgent)
+    .reverse();
+  if (rows.length === 0) return null;
+  const shown = all ? rows : rows.slice(0, 3);
+  return (
+    <div className="border border-gray-300 rounded-xl p-4 space-y-2.5">
+      <p className="text-sm font-bold text-gray-900">
+        환자 자유의견 · 긴급 경보
+        <span className="ml-2 text-xs font-normal text-gray-500">설문 제출 때 환자가 쓴 글 (원문, 최신순)</span>
+      </p>
+      <ul className="space-y-2">
+        {shown.map(({ s, label }) => (
+          <li key={s.id} className="text-sm text-gray-900 leading-relaxed">
+            <span className="font-semibold mr-2 whitespace-nowrap">{label}</span>
+            {s.urgent && (
+              <span
+                title={s.urgent_sms === "sent" ? "연구자에게 긴급 문자 발송됨" : "긴급 문자 발송 실패"}
+                className="inline-block mr-2 px-2 py-0.5 rounded-md bg-red-600 text-white text-xs font-semibold"
+              >
+                긴급 {s.urgent}
+                {s.urgent_sms === "failed" ? " · 문자 실패" : ""}
+              </span>
+            )}
+            {s.comment?.trim() && <span className="whitespace-pre-wrap break-words">{s.comment.trim()}</span>}
+          </li>
+        ))}
+      </ul>
+      {rows.length > 3 && (
+        <button type="button" onClick={() => setAll(!all)} className="text-xs text-primary-600 hover:underline font-medium">
+          {all ? "접기" : `이전 ${rows.length - 3}건 더 보기`}
+        </button>
+      )}
+    </div>
+  );
+}
+
 function formatWeekLabel(iso: string | null) {
   if (!iso) return "—";
   return new Date(iso).toLocaleDateString("ko-KR", { month: "2-digit", day: "2-digit" });
@@ -490,6 +531,8 @@ export default function PatientDashboardPage() {
           <ChemoDates code={code} />
           <ReportComment code={code} />
         </div>
+
+        {!loading && <PatientComments key={code} sessions={sessions} />}
 
         {alertGroups.length > 0 && (
           <div className="bg-white border border-gray-900 rounded-xl p-4 space-y-3">

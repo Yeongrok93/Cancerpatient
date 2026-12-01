@@ -20,6 +20,7 @@ import {
 } from "./questions";
 import { QLQ_QUESTIONS } from "./qlq-c30";
 import { sendSms } from "./solapi";
+import { notifyUrgent } from "./urgentAlerts";
 import { headers } from "next/headers";
 import { clientIp, rateLimit } from "./rateLimit";
 import { formatMonthDay, kstToday, qlqStatus, qlqWindow } from "./surveySchedule";
@@ -727,6 +728,8 @@ export async function submitProCtcae(
     UPDATE survey_sessions SET is_complete = TRUE, completed_at = NOW(), additional_comments = ${comment}
     WHERE id = ${sessionId}
   `;
+  // 긴급 경보 (src/lib/urgentAlerts.ts). Never throws, so the submission stands even if it fails.
+  await notifyUrgent(sessionId);
   return { ok: true };
 }
 

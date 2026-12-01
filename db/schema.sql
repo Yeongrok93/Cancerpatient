@@ -260,3 +260,15 @@ ALTER TABLE participants ADD COLUMN IF NOT EXISTS withdrawn_reason TEXT;
 -- depend on sexual activity (SEXUAL_ACTIVITY_ITEM_IDS in src/lib/questions.ts); for 'no' / 'decline' they have no
 -- rows and are shown as 해당없음, never as grade 0. NULL = survey taken before this question existed.
 ALTER TABLE survey_sessions ADD COLUMN IF NOT EXISTS sexual_activity TEXT CHECK (sexual_activity IN ('yes', 'no', 'decline'));
+
+-- 긴급 경보 (src/lib/urgentAlerts.ts): one row per 증상 설문 whose drug-specific danger signs were new or worse than in
+-- the previous survey. The row is claimed before the researcher text is sent, so a survey alerts at most once.
+-- sent_at NULL + sms_error = the text was not delivered to Solapi.
+CREATE TABLE IF NOT EXISTS urgent_alerts (
+  session_id   UUID PRIMARY KEY REFERENCES survey_sessions(id) ON DELETE CASCADE,
+  patient_code TEXT NOT NULL,
+  detail       TEXT NOT NULL,
+  sent_at      TIMESTAMPTZ,
+  sms_error    TEXT,
+  created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
