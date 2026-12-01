@@ -282,3 +282,18 @@ CREATE TABLE IF NOT EXISTS daily_digests (
   text          TEXT NOT NULL,
   sent_at       TIMESTAMPTZ
 );
+
+-- 임상정보 추가 (2026-12): 이전 종양 치료력(복수 선택 + 내용), 항암치료 목적, 단독/병용요법(병용 레지멘).
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_none BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_chemo BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_chemo_detail TEXT;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_surgery BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_surgery_detail TEXT;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_radiation BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_radiation_detail TEXT;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_other BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS prior_other_detail TEXT;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS tx_intent TEXT CHECK (tx_intent IN ('adjuvant','palliative','other'));
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS tx_intent_other TEXT;
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS regimen_type TEXT CHECK (regimen_type IN ('mono','combo'));
+ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS combo_regimen TEXT;

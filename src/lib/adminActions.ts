@@ -578,7 +578,23 @@ export type ClinicalInfo = {
   ecog: string; // "0".."4" or ""
   comorbidity_count: string; // digits or ""
   comorbidity_names: string;
+  /** 이전 종양 치료력: "없음" 또는 항암·수술·방사선·기타 복수 선택 + 각 내용 */
+  prior_none: boolean;
+  prior_chemo: boolean;
+  prior_chemo_detail: string;
+  prior_surgery: boolean;
+  prior_surgery_detail: string;
+  prior_radiation: boolean;
+  prior_radiation_detail: string;
+  prior_other: boolean;
+  prior_other_detail: string;
+  tx_intent: "" | "adjuvant" | "palliative" | "other";
+  tx_intent_other: string;
+  regimen_type: "" | "mono" | "combo";
+  combo_regimen: string;
 };
+
+const PRIOR_TX_KINDS = ["chemo", "surgery", "radiation", "other"] as const;
 
 export async function adminGetClinicalInfo(patientCode: string): Promise<ClinicalInfo> {
   await requireAdmin();
@@ -593,6 +609,19 @@ export async function adminGetClinicalInfo(patientCode: string): Promise<Clinica
     ecog: str(r?.ecog),
     comorbidity_count: str(r?.comorbidity_count),
     comorbidity_names: str(r?.comorbidity_names),
+    prior_none: !!r?.prior_none,
+    prior_chemo: !!r?.prior_chemo,
+    prior_chemo_detail: str(r?.prior_chemo_detail),
+    prior_surgery: !!r?.prior_surgery,
+    prior_surgery_detail: str(r?.prior_surgery_detail),
+    prior_radiation: !!r?.prior_radiation,
+    prior_radiation_detail: str(r?.prior_radiation_detail),
+    prior_other: !!r?.prior_other,
+    prior_other_detail: str(r?.prior_other_detail),
+    tx_intent: str(r?.tx_intent) as ClinicalInfo["tx_intent"],
+    tx_intent_other: str(r?.tx_intent_other),
+    regimen_type: str(r?.regimen_type) as ClinicalInfo["regimen_type"],
+    combo_regimen: str(r?.combo_regimen),
   };
 }
 
@@ -634,14 +663,42 @@ export async function adminSaveClinicalInfo(
   if (ecog === "bad") return { ok: false, error: "ECOG는 0~4 사이 숫자로 입력해 주세요." };
   if (cc === "bad") return { ok: false, error: "동반질환 개수를 확인해 주세요 (0~50)." };
 
+  // 이전 종양 치료력: "없음"이면 다른 항목과 내용은 모두 비운다. 선택하지 않은 항목의 내용도 비운다.
+  const none = !!info?.prior_none;
+  const prior = {} as Record<(typeof PRIOR_TX_KINDS)[number], { on: boolean; detail: string | null }>;
+  for (const k of PRIOR_TX_KINDS) {
+    const on = !none && !!info?.[`prior_${k}`];
+    const d = text(info?.[`prior_${k}_detail`], 500);
+    if (d === null) return { ok: false, error: "치료력 내용이 너무 깁니다 (500자 이내)." };
+    prior[k] = { on, detail: on && d !== "" ? d : null };
+  }
+  const intent = String(info?.tx_intent ?? "").trim();
+  if (intent !== "" && !["adjuvant", "palliative", "other"].includes(intent)) return { ok: false, error: "항암치료 목적을 확인해 주세요." };
+  const intentOther = text(info?.tx_intent_other, 200);
+  const regimen = String(info?.regimen_type ?? "").trim();
+  if (regimen !== "" && !["mono", "combo"].includes(regimen)) return { ok: false, error: "단독/병용요법을 확인해 주세요." };
+  const combo = text(info?.combo_regimen, 300);
+  if (intentOther === null || combo === null) return { ok: false, error: "입력이 너무 깁니다." };
+
   const nul = (t: string) => (t === "" ? null : t);
   await sql`
-    INSERT INTO clinical_info (patient_code, adc_drug, cancer_type, cancer_stage, tx_line, ecog, comorbidity_count, comorbidity_names, updated_at)
-    VALUES (${code}, ${nul(adc)}, ${nul(cancer)}, ${nul(stage)}, ${tx}, ${ecog}, ${cc}, ${nul(names)}, NOW())
+    INSERT INTO clinical_info (patient_code, adc_drug, cancer_type, cancer_stage, tx_line, ecog, comorbidity_count, comorbidity_names,
+      prior_none, prior_chemo, prior_chemo_detail, prior_surgery, prior_surgery_detail, prior_radiation, prior_radiation_detail,
+      prior_other, prior_other_detail, tx_intent, tx_intent_other, regimen_type, combo_regimen, updated_at)
+    VALUES (${code}, ${nul(adc)}, ${nul(cancer)}, ${nul(stage)}, ${tx}, ${ecog}, ${cc}, ${nul(names)},
+      ${none}, ${prior.chemo.on}, ${prior.chemo.detail}, ${prior.surgery.on}, ${prior.surgery.detail},
+      ${prior.radiation.on}, ${prior.radiation.detail}, ${prior.other.on}, ${prior.other.detail},
+      ${nul(intent)}, ${intent === "other" ? nul(intentOther) : null}, ${nul(regimen)}, ${regimen === "combo" ? nul(combo) : null}, NOW())
     ON CONFLICT (patient_code) DO UPDATE SET
       adc_drug = EXCLUDED.adc_drug, cancer_type = EXCLUDED.cancer_type, cancer_stage = EXCLUDED.cancer_stage,
       tx_line = EXCLUDED.tx_line, ecog = EXCLUDED.ecog, comorbidity_count = EXCLUDED.comorbidity_count,
-      comorbidity_names = EXCLUDED.comorbidity_names, updated_at = NOW()
+      comorbidity_names = EXCLUDED.comorbidity_names,
+      prior_none = EXCLUDED.prior_none, prior_chemo = EXCLUDED.prior_chemo, prior_chemo_detail = EXCLUDED.prior_chemo_detail,
+      prior_surgery = EXCLUDED.prior_surgery, prior_surgery_detail = EXCLUDED.prior_surgery_detail,
+      prior_radiation = EXCLUDED.prior_radiation, prior_radiation_detail = EXCLUDED.prior_radiation_detail,
+      prior_other = EXCLUDED.prior_other, prior_other_detail = EXCLUDED.prior_other_detail,
+      tx_intent = EXCLUDED.tx_intent, tx_intent_other = EXCLUDED.tx_intent_other,
+      regimen_type = EXCLUDED.regimen_type, combo_regimen = EXCLUDED.combo_regimen, updated_at = NOW()
   `;
   return { ok: true };
 }

@@ -40,7 +40,40 @@ const EMPTY_CLINICAL: ClinicalInfo = {
   ecog: "",
   comorbidity_count: "",
   comorbidity_names: "",
+  prior_none: false,
+  prior_chemo: false,
+  prior_chemo_detail: "",
+  prior_surgery: false,
+  prior_surgery_detail: "",
+  prior_radiation: false,
+  prior_radiation_detail: "",
+  prior_other: false,
+  prior_other_detail: "",
+  tx_intent: "",
+  tx_intent_other: "",
+  regimen_type: "",
+  combo_regimen: "",
 };
+
+const PRIOR_TX: { key: "chemo" | "surgery" | "radiation" | "other"; label: string; hint: string }[] = [
+  { key: "chemo", label: "항암", hint: "약제·레지멘, 시기 (예: AC-T 2024.03~08)" },
+  { key: "surgery", label: "수술", hint: "수술명, 날짜 (예: 유방 전절제술 2024.10)" },
+  { key: "radiation", label: "방사선", hint: "부위·선량, 시기 (예: 유방 50Gy/25fx 2024.12)" },
+  { key: "other", label: "기타", hint: "내용 (예: 호르몬요법, 표적치료)" },
+];
+
+const TX_INTENTS = [
+  ["adjuvant", "수술 후 보조요법"],
+  ["palliative", "완화 목적"],
+  ["other", "기타"],
+] as const;
+
+const REGIMEN_TYPES = [
+  ["mono", "단독요법"],
+  ["combo", "병용요법"],
+] as const;
+
+const checkCls = "inline-flex items-center gap-1.5 text-sm text-gray-900";
 
 type CtlProps = { answers: Answers; onSave: (key: string, value: number | string | null) => void };
 
@@ -301,6 +334,98 @@ export default function PatientInfoEditor({ code }: { code: string }) {
               onChange={(e) => setClinical({ ...clinical, comorbidity_count: e.target.value })}
             />
           </Field>
+          <div className="sm:col-span-2 space-y-2 pt-1">
+            <span className="block text-xs font-medium text-gray-600">이전 종양 치료력 (복수 선택)</span>
+            <label className={checkCls}>
+              <input
+                type="checkbox"
+                checked={clinical.prior_none}
+                onChange={(e) =>
+                  setClinical({
+                    ...clinical,
+                    prior_none: e.target.checked,
+                    ...(e.target.checked ? { prior_chemo: false, prior_surgery: false, prior_radiation: false, prior_other: false } : {}),
+                  })
+                }
+              />
+              없음
+            </label>
+            {PRIOR_TX.map((t) => {
+              const flag = `prior_${t.key}` as const;
+              const detail = `prior_${t.key}_detail` as const;
+              const on = clinical[flag];
+              return (
+                <div key={t.key} className="grid grid-cols-[5.5rem_1fr] gap-2 items-center">
+                  <label className={checkCls}>
+                    <input
+                      type="checkbox"
+                      checked={on}
+                      onChange={(e) => setClinical({ ...clinical, [flag]: e.target.checked, ...(e.target.checked ? { prior_none: false } : {}) })}
+                    />
+                    {t.label}
+                  </label>
+                  <input
+                    className={`${inputCls} w-full disabled:bg-gray-50 disabled:text-gray-400`}
+                    disabled={!on}
+                    maxLength={500}
+                    placeholder={on ? t.hint : "체크하면 입력할 수 있어요"}
+                    value={clinical[detail]}
+                    onChange={(e) => setClinical({ ...clinical, [detail]: e.target.value })}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div className="space-y-2 pt-1">
+            <span className="block text-xs font-medium text-gray-600">현재 ADC 치료 목적</span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {TX_INTENTS.map(([v, label]) => (
+                <label key={v} className={checkCls}>
+                  <input type="radio" name="tx_intent" checked={clinical.tx_intent === v} onChange={() => setClinical({ ...clinical, tx_intent: v })} />
+                  {label}
+                </label>
+              ))}
+              {clinical.tx_intent && (
+                <button type="button" onClick={() => setClinical({ ...clinical, tx_intent: "" })} className="text-xs text-gray-400 hover:text-gray-700">
+                  선택 해제
+                </button>
+              )}
+            </div>
+            {clinical.tx_intent === "other" && (
+              <input
+                className={`${inputCls} w-full`}
+                maxLength={200}
+                placeholder="목적 기재 (예: 수술 전 선행요법)"
+                value={clinical.tx_intent_other}
+                onChange={(e) => setClinical({ ...clinical, tx_intent_other: e.target.value })}
+              />
+            )}
+          </div>
+          <div className="space-y-2 pt-1">
+            <span className="block text-xs font-medium text-gray-600">요법</span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {REGIMEN_TYPES.map(([v, label]) => (
+                <label key={v} className={checkCls}>
+                  <input type="radio" name="regimen_type" checked={clinical.regimen_type === v} onChange={() => setClinical({ ...clinical, regimen_type: v })} />
+                  {label}
+                </label>
+              ))}
+              {clinical.regimen_type && (
+                <button type="button" onClick={() => setClinical({ ...clinical, regimen_type: "" })} className="text-xs text-gray-400 hover:text-gray-700">
+                  선택 해제
+                </button>
+              )}
+            </div>
+            {clinical.regimen_type === "combo" && (
+              <input
+                className={`${inputCls} w-full`}
+                maxLength={300}
+                placeholder="레지멘 이름 / 병용 항암제 (예: T-DXd + pertuzumab)"
+                value={clinical.combo_regimen}
+                onChange={(e) => setClinical({ ...clinical, combo_regimen: e.target.value })}
+              />
+            )}
+          </div>
           <div className="sm:col-span-2">
             <Field label="동반질환 진단명 (모두 기재)">
               <textarea
