@@ -12,6 +12,7 @@ import { sendSms } from "./solapi";
 import { kstToday, qlqWindow } from "./surveySchedule";
 import { patientLabel } from "./patientLabel";
 import { rewardTotal } from "./rewards";
+import { runDailyDigest, type DigestResult } from "./dailyDigest";
 
 export const REMINDER_AFTER_DAYS = 7;
 const LATE_GRACE_DAYS = 2;
@@ -45,6 +46,7 @@ export type ReminderResult = {
   skipped: { patient_code: string; reason: string }[];
   failed: { patient_code: string; error: string }[];
   followup?: FollowupResult;
+  digest?: DigestResult;
 };
 
 export type FollowupResult = {
@@ -138,6 +140,12 @@ export async function runReminders(opts: { dryRun?: boolean; today?: string } = 
   } catch (err) {
     console.error("Follow-up check failed:", err);
     result.followup = { patients: [], sent: false, error: err instanceof Error ? err.message.slice(0, 300) : "unknown error" };
+  }
+  try {
+    result.digest = await runDailyDigest(today, dryRun);
+  } catch (err) {
+    console.error("Daily digest failed:", err);
+    result.digest = { sent: false, error: err instanceof Error ? err.message.slice(0, 300) : "unknown error" };
   }
   return result;
 }

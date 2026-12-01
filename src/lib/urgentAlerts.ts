@@ -13,16 +13,20 @@ import { SURVEY_ITEMS } from "./questions";
 import { computeItemGrade } from "./proctcaeGrading";
 import { sendSms } from "./solapi";
 
-export type UrgentRule = { itemId: number; min: number };
+/** `repeat`: alert on every survey at or above `min`, even when the grade is the same as last time. */
+export type UrgentRule = { itemId: number; min: number; repeat?: boolean };
 
 /** Checked for every patient: 오한 (fever proxy — PRO-CTCAE has no fever item). */
 export const URGENT_COMMON: UrgentRule[] = [{ itemId: 74, min: 2 }];
 
-/** By clinical_info.adc_drug. T-DXd: 호흡 곤란·기침 from Grade 1 (간질성 폐질환). T-DM1: 멍·코피 (혈소판 감소·출혈). */
+/**
+ * By clinical_info.adc_drug. T-DXd: 호흡 곤란·기침 from Grade 1 on every survey while present (간질성 폐질환 — a
+ * persisting symptom matters as much as a new one). T-DM1: 멍·코피 (혈소판 감소·출혈).
+ */
 export const URGENT_BY_DRUG: Record<string, UrgentRule[]> = {
   "T-DXd": [
-    { itemId: 19, min: 1 },
-    { itemId: 20, min: 1 },
+    { itemId: 19, min: 1, repeat: true },
+    { itemId: 20, min: 1, repeat: true },
   ],
   "T-DM1": [
     { itemId: 73, min: 2 },
@@ -75,10 +79,10 @@ export async function findUrgentSignals(
     return item && v ? computeItemGrade(item, v) : null;
   };
   const signals: UrgentSignal[] = [];
-  for (const { itemId, min } of rules) {
+  for (const { itemId, min, repeat } of rules) {
     const cur = grade(sessionId, itemId);
     const before = prev ? grade(String(prev.id), itemId) : null;
-    if (cur !== null && cur >= min && cur > (before ?? 0)) {
+    if (cur !== null && cur >= min && (repeat || cur > (before ?? 0))) {
       signals.push({ itemId, term: shortTerm(SURVEY_ITEMS.find((i) => i.id === itemId)!.termKo), prev: before, cur });
     }
   }

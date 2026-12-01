@@ -272,3 +272,13 @@ CREATE TABLE IF NOT EXISTS urgent_alerts (
   sms_error    TEXT,
   created_at   TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- 아침 요약 문자 (src/lib/dailyDigest.ts): one row per weekday a summary was sent. The next summary starts at the
+-- latest covered_until with sent_at set; a failed send deletes its row.
+CREATE TABLE IF NOT EXISTS daily_digests (
+  digest_date   DATE PRIMARY KEY,
+  covered_from  TIMESTAMPTZ NOT NULL,
+  covered_until TIMESTAMPTZ NOT NULL,
+  text          TEXT NOT NULL,
+  sent_at       TIMESTAMPTZ
+);
