@@ -7,7 +7,17 @@
 // the same trust model the Supabase version had.
 
 import { sql, isUuid } from "./db";
-import { SURVEY_ITEMS, SEX_SPECIFIC_ITEM_IDS, itemApplies, parseSex, type Sex } from "./questions";
+import {
+  SURVEY_ITEMS,
+  SEX_SPECIFIC_ITEM_IDS,
+  SEXUAL_ACTIVITY_ITEM_IDS,
+  itemApplies,
+  isOpenForActivity,
+  parseSex,
+  parseSexualActivity,
+  type Sex,
+  type SexualActivity,
+} from "./questions";
 import { QLQ_QUESTIONS } from "./qlq-c30";
 import { sendSms } from "./solapi";
 import { headers } from "next/headers";
@@ -551,10 +561,44 @@ const PRO_QUESTIONS = new Map(
   SURVEY_ITEMS.flatMap((item) => item.questions.map((q) => [`${item.id}-${q.key}`, { item, q }] as const))
 );
 
+async function sessionSexualActivity(sessionId: string): Promise<SexualActivity | null> {
+  const [r] = await sql`SELECT sexual_activity FROM survey_sessions WHERE id = ${sessionId}`;
+  return parseSexualActivity(r?.sexual_activity);
+}
+
+/** Answers to items the gate has closed must not stay behind (they would be graded as if asked). */
+async function deleteGatedAnswers(sessionId: string) {
+  await sql`
+    DELETE FROM survey_answers WHERE session_id = ${sessionId} AND item_id = ANY(${[...SEXUAL_ACTIVITY_ITEM_IDS]}::int[])
+  `;
+}
+
+/** Saves the 성생활 확인 answer. Anything but 'yes' also removes answers already given to the gated items. */
+export async function saveSexualActivity(
+  sessionId: string,
+  value: SexualActivity
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const activity = parseSexualActivity(value);
+  if (!activity) return { ok: false, error: "invalid" };
+  const open = await getOpenSession(sessionId, "pro_ctcae");
+  if (open.error) return { ok: false, error: open.error };
+  await sql`UPDATE survey_sessions SET sexual_activity = ${activity} WHERE id = ${sessionId}`;
+  if (activity !== "yes") await deleteGatedAnswers(sessionId);
+  return { ok: true };
+}
+
 export async function loadProCtcaeSession(
   sessionId: string
 ): Promise<
-  | { status: "ok"; answers: ProCtcaeAnswer[]; sex: Sex | null; askNextVisit: boolean; askLastDose: boolean; rewardSoFar: number }
+  | {
+      status: "ok";
+      answers: ProCtcaeAnswer[];
+      sex: Sex | null;
+      sexualActivity: SexualActivity | null;
+      askNextVisit: boolean;
+      askLastDose: boolean;
+      rewardSoFar: number;
+    }
   | { status: "complete" | "not_found" }
 > {
   const open = await getOpenSession(sessionId, "pro_ctcae");
@@ -567,6 +611,7 @@ export async function loadProCtcaeSession(
   return {
     status: "ok",
     sex: await sexForSession(sessionId),
+    sexualActivity: await sessionSexualActivity(sessionId),
     askNextVisit: (await nextVisitDue(code)) && !(await sessionVisitUnknown(sessionId)),
     askLastDose: await lastDoseDue(code),
     rewardSoFar: await rewardSoFar(code),
@@ -588,12 +633,15 @@ export async function saveProCtcaeAnswers(
   if (open.error) return { ok: false, error: open.error };
 
   const sex = await sexForSession(sessionId);
+  const activity = await sessionSexualActivity(sessionId);
   const itemIds: number[] = [], keys: string[] = [], terms: string[] = [], types: string[] = [];
   const values: (number | null)[] = [], booleans: (boolean | null)[] = [];
   for (const a of answers) {
     const entry = PRO_QUESTIONS.get(`${a?.item_id}-${a?.question_key}`);
     if (!entry) return { ok: false, error: "unknown question" };
     if (!itemApplies(entry.item.id, sex)) continue; // e.g. erection items for a woman
+    // A late save for an item the gate has since closed is dropped.
+    if (activity && !isOpenForActivity(entry.item.id, activity)) continue;
     const presence = entry.q.type === "presence";
     const valid = presence
       ? typeof a.value === "boolean"
@@ -643,8 +691,16 @@ export async function submitProCtcae(
   const open = await getOpenSession(sessionId, "pro_ctcae");
   if (open.error) return { ok: false, error: open.error };
   const sex = await sexForSession(sessionId);
-  const required = [...PRO_QUESTIONS.values()].filter(({ item }) => itemApplies(item.id, sex)).length;
-  const excludedItemIds = Object.keys(SEX_SPECIFIC_ITEM_IDS).map(Number).filter((id) => !itemApplies(id, sex));
+  const activity = await sessionSexualActivity(sessionId);
+  if (!activity) return { ok: false, error: "sexual_activity_required" };
+  if (activity !== "yes") await deleteGatedAnswers(sessionId);
+  const required = [...PRO_QUESTIONS.values()].filter(
+    ({ item }) => itemApplies(item.id, sex) && isOpenForActivity(item.id, activity)
+  ).length;
+  const excludedItemIds = [
+    ...Object.keys(SEX_SPECIFIC_ITEM_IDS).map(Number).filter((id) => !itemApplies(id, sex)),
+    ...(activity === "yes" ? [] : SEXUAL_ACTIVITY_ITEM_IDS),
+  ];
   const [{ n }] = await sql`
     SELECT count(*)::int AS n FROM survey_answers
     WHERE session_id = ${sessionId} AND item_id <> ALL(${excludedItemIds}::int[])

@@ -235,7 +235,7 @@ export async function adminSetMessageRead(id: string, isRead: boolean): Promise<
   await sql`UPDATE patient_messages SET is_read = ${!!isRead} WHERE id = ${id}`;
 }
 
-export type DashboardSession = { id: string; completed_at: string | null };
+export type DashboardSession = { id: string; completed_at: string | null; sexual_activity: string | null };
 export type DashboardAnswer = {
   session_id: string;
   item_id: number;
@@ -258,7 +258,7 @@ export async function adminGetPatientDashboard(patientCode: string): Promise<{
   const name = String(person?.name ?? "");
   const sex = parseSex(person?.gender);
   const sessions = await sql`
-    SELECT id, completed_at FROM survey_sessions
+    SELECT id, completed_at, sexual_activity FROM survey_sessions
     WHERE patient_code = ${patientCode} AND survey_type = 'pro_ctcae' AND is_complete = TRUE
     ORDER BY completed_at ASC
   `;

@@ -6,6 +6,7 @@ import {
   loadProCtcaeSession,
   saveNextVisit,
   saveLastDose,
+  saveSexualActivity,
   saveProCtcaeAnswers,
   clearProCtcaeAnswers,
   submitProCtcae,
@@ -17,7 +18,10 @@ import {
   getItemsByCategory,
   getTotalQuestionCount,
   itemApplies,
+  isOpenForActivity,
+  SEXUAL_ACTIVITY_CATEGORY,
   type Sex,
+  type SexualActivity,
   SurveyItem,
   QuestionType,
 } from "@/lib/questions";
@@ -30,6 +34,7 @@ import NextVisitField, {
   visitDraftIsValid,
   type VisitDraft,
 } from "@/components/NextVisitField";
+import SexualActivityGate from "@/components/SexualActivityGate";
 import LastDoseField, {
   EMPTY_DOSE,
   doseDraftInput,
@@ -93,16 +98,26 @@ function SurveyContent() {
   const doseSave = useAutosave(dose, loaded && askLastDose && !!sessionId, (v) =>
     saveLastDose(sessionId!, doseDraftIsValid(v) ? doseDraftInput(v) : null)
   );
+  // 성생활 확인: items that need sexual activity are shown (and required) only after "예".
+  const [activity, setActivity] = useState<SexualActivity | null>(null);
+  const [activityError, setActivityError] = useState(false);
   const firstErrorRef = useRef<HTMLDivElement>(null);
 
   const categories = getCategoriesFor(sex);
-  const totalQuestions = getTotalQuestionCount(sex);
-  const answeredCount = Object.entries(answers).filter(
-    ([key, v]) => !isUnanswered(v) && itemApplies(Number(key.split("-")[0]), sex)
-  ).length;
+  const visibleItems = (category: string) =>
+    getItemsByCategory(category, sex).filter((item) => isOpenForActivity(item.id, activity));
+  const closedQuestionCount = SURVEY_ITEMS.filter(
+    (item) => itemApplies(item.id, sex) && !isOpenForActivity(item.id, activity)
+  ).reduce((sum, item) => sum + item.questions.length, 0);
+  const totalQuestions = getTotalQuestionCount(sex) - closedQuestionCount;
+  const answeredCount = Object.entries(answers).filter(([key, v]) => {
+    const itemId = Number(key.split("-")[0]);
+    return !isUnanswered(v) && itemApplies(itemId, sex) && isOpenForActivity(itemId, activity);
+  }).length;
 
   const currentCategory = categories[categoryIdx];
-  const currentItems = getItemsByCategory(currentCategory, sex);
+  const currentItems = visibleItems(currentCategory);
+  const gateHere = currentCategory === SEXUAL_ACTIVITY_CATEGORY;
 
   // Load whatever was already saved for this session so a patient who left
   // mid-survey picks up where they stopped.
@@ -132,11 +147,15 @@ function SurveyContent() {
       });
       const loadedSex = res.sex ?? null;
       const cats = getCategoriesFor(loadedSex);
-      const firstOpen = cats.findIndex((cat) =>
-        getItemsByCategory(cat, loadedSex).some((item) =>
-          item.questions.some((q) => isUnanswered(map[buildAnswerKey(item.id, q.key)]))
-        )
+      const loadedActivity = res.sexualActivity;
+      const firstOpen = cats.findIndex(
+        (cat) =>
+          (cat === SEXUAL_ACTIVITY_CATEGORY && !loadedActivity) ||
+          getItemsByCategory(cat, loadedSex)
+            .filter((item) => isOpenForActivity(item.id, loadedActivity))
+            .some((item) => item.questions.some((q) => isUnanswered(map[buildAnswerKey(item.id, q.key)])))
       );
+      setActivity(loadedActivity);
       setAnswers(map);
       setSex(loadedSex);
       setAskNextVisit(res.askNextVisit);
@@ -204,6 +223,37 @@ function SurveyContent() {
       }
       return prev;
     });
+  }
+
+  function handleActivity(value: SexualActivity) {
+    setActivity(value);
+    setActivityError(false);
+    setErrorItemIds(new Set());
+    if (value !== "yes") {
+      // Drop what was entered for the items that just closed (the server deletes them too).
+      setAnswers((prev) =>
+        Object.fromEntries(Object.entries(prev).filter(([key]) => isOpenForActivity(Number(key.split("-")[0]), value)))
+      );
+    }
+    if (!sessionId) return;
+    // Same queue as the answers, so an earlier tap can never be written after this.
+    enqueueSave(async () => {
+      const result = await saveSexualActivity(sessionId, value);
+      if (!result.ok) throw new Error(`save failed (${result.error})`);
+    })
+      .then(() => setSaveFailed(false))
+      .catch((err) => {
+        console.error(err);
+        setSaveFailed(true);
+      });
+  }
+
+  /** True (and shows the warning) when the gate on this screen still needs an answer. */
+  function blockedByGate(): boolean {
+    if (!gateHere || activity) return false;
+    setActivityError(true);
+    document.getElementById("sexual-activity")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    return true;
   }
 
   // "모두 증상 없음" toggle
@@ -279,6 +329,7 @@ function SurveyContent() {
       document.getElementById("next-visit")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
+    if (blockedByGate()) return;
     const unanswered = getUnansweredItems(currentItems);
     if (unanswered.length > 0) {
       const ids = new Set(unanswered.map((i) => i.id));
@@ -309,13 +360,16 @@ function SurveyContent() {
 
   async function handleSubmit() {
     if (!sessionId) return;
+    if (blockedByGate()) return;
     const unanswered = getUnansweredItems(currentItems);
     if (unanswered.length > 0) {
       const ids = new Set(unanswered.map((i) => i.id));
       setErrorItemIds(ids);
       return;
     }
-    const firstOpen = categories.findIndex((cat) => getUnansweredItems(getItemsByCategory(cat, sex)).length > 0);
+    const firstOpen = categories.findIndex(
+      (cat) => (cat === SEXUAL_ACTIVITY_CATEGORY && !activity) || getUnansweredItems(visibleItems(cat)).length > 0
+    );
     if (firstOpen !== -1) {
       alert(`'${categories[firstOpen]}' 영역에 답하지 않은 문항이 있어요. 해당 영역으로 이동합니다.`);
       setCategoryIdx(firstOpen);
@@ -450,10 +504,11 @@ function SurveyContent() {
         </p>
         <div className="hidden sm:flex gap-1.5 flex-wrap">
           {categories.map((cat, i) => {
-            const items = getItemsByCategory(cat, sex);
-            const done = items.every((item) =>
-              item.questions.every((q) => !isUnanswered(answers[buildAnswerKey(item.id, q.key)]))
-            );
+            const done =
+              !(cat === SEXUAL_ACTIVITY_CATEGORY && !activity) &&
+              visibleItems(cat).every((item) =>
+                item.questions.every((q) => !isUnanswered(answers[buildAnswerKey(item.id, q.key)]))
+              );
             return (
               <span
                 key={cat}
@@ -471,6 +526,9 @@ function SurveyContent() {
           })}
         </div>
       </div>
+
+      {/* 성생활 확인 (성기능 영역 맨 위) */}
+      {gateHere && <SexualActivityGate value={activity} onChange={handleActivity} showError={activityError} />}
 
       {/* 모두 증상 없음 */}
       <div className="card space-y-3">

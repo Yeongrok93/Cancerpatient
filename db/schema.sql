@@ -255,3 +255,8 @@ CREATE INDEX IF NOT EXISTS idx_treatments_patient ON treatments (patient_code, s
 -- 참여중단: set when a participant leaves the study. enrolled stays TRUE (they did take part); no reminders are sent.
 ALTER TABLE participants ADD COLUMN IF NOT EXISTS withdrawn_on DATE;
 ALTER TABLE participants ADD COLUMN IF NOT EXISTS withdrawn_reason TEXT;
+
+-- 성생활 확인 문항: "지난 7일 동안 성생활(성관계·자위 등)이 있었나요?" (2026-12-01 도입). Only 'yes' opens the items that
+-- depend on sexual activity (SEXUAL_ACTIVITY_ITEM_IDS in src/lib/questions.ts); for 'no' / 'decline' they have no
+-- rows and are shown as 해당없음, never as grade 0. NULL = survey taken before this question existed.
+ALTER TABLE survey_sessions ADD COLUMN IF NOT EXISTS sexual_activity TEXT CHECK (sexual_activity IN ('yes', 'no', 'decline'));

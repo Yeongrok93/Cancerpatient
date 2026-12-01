@@ -14,7 +14,7 @@ import {
   type DashboardSession,
   type ResearcherNote,
 } from "@/lib/adminActions";
-import { SURVEY_ITEMS, CATEGORIES, RESPONSE_OPTIONS, itemApplies, type Sex, type SurveyItem, type QuestionType } from "@/lib/questions";
+import { SURVEY_ITEMS, CATEGORIES, RESPONSE_OPTIONS, itemApplies, gateSkipLabel, SEXUAL_ACTIVITY_QUESTION, SEXUAL_ACTIVITY_OPTIONS, type Sex, type SurveyItem, type QuestionType } from "@/lib/questions";
 import { computeItemGrade, GRADE_COLORS, GRADE_LABELS } from "@/lib/proctcaeGrading";
 import { patientLabel } from "@/lib/patientLabel";
 import { NOTE_KINDS, isTimelineKind } from "@/lib/noteKinds";
@@ -367,7 +367,7 @@ export default function PatientDashboardPage() {
     const lines = rows.map(({ item, gradesBySession }) => {
       const cells = sessions.map((s) => {
         const g = gradesBySession[s.id];
-        return g === null || g === undefined ? "" : String(g);
+        return g === null || g === undefined ? (gateSkipLabel(item.id, s.sexual_activity) ?? "") : String(g);
       });
       return [item.category, item.termKo, item.termEn, ...cells].map((c) => `"${c.replace(/"/g, '""')}"`).join(",");
     });
@@ -381,12 +381,19 @@ export default function PatientDashboardPage() {
       const applies = itemApplies(item.id, sex);
       const cells = sessions.map((s) => {
         if (!applies) return "해당없음";
+        const skipped = gateSkipLabel(item.id, s.sexual_activity);
+        if (skipped) return skipped;
         const a = rawBySessionQuestion.get(`${s.id}|${item.id}|${q.key}`);
         return rawTitle(a, q.type).replace(/"/g, '""');
       });
       return [item.id, item.termKo, item.termEn, q.key, TYPE_LABEL[q.type], ...cells].map((c) => `"${c}"`).join(",");
     });
-    download([header.map((c) => `"${c}"`).join(","), ...lines].join("\n"), "all-questions");
+    // Blank = the survey was taken before this question existed.
+    const gateLine = [
+      "", SEXUAL_ACTIVITY_QUESTION, "Sexual activity (past 7 days)", "gate", "확인",
+      ...sessions.map((s) => SEXUAL_ACTIVITY_OPTIONS.find((o) => o.value === s.sexual_activity)?.label ?? ""),
+    ].map((c) => `"${c}"`).join(",");
+    download([header.map((c) => `"${c}"`).join(","), gateLine, ...lines].join("\n"), "all-questions");
   }
 
   return (
@@ -596,15 +603,16 @@ export default function PatientDashboardPage() {
                           {sessions.map((s) => {
                             const grade = gradesBySession[s.id];
                             const values = valuesBySession.get(s.id);
+                            const skipped = gateSkipLabel(item.id, s.sexual_activity);
                             return (
                               <td key={s.id} className="px-2 py-2 text-center">
                                 <span
-                                  title={buildTooltip(item, values)}
+                                  title={skipped ?? buildTooltip(item, values)}
                                   className={`inline-flex w-9 h-9 items-center justify-center rounded-lg text-sm font-bold cursor-default ${
                                     grade === null ? "bg-gray-50 text-gray-300" : GRADE_COLORS[grade]
                                   }`}
                                 >
-                                  {grade === null ? "—" : grade}
+                                  {grade !== null ? grade : skipped ? <span className="text-[10px] text-gray-400">N/A</span> : "—"}
                                 </span>
                               </td>
                             );
@@ -677,6 +685,7 @@ export default function PatientDashboardPage() {
                           </td>
                           {sessions.map((s) => {
                             const a = rawBySessionQuestion.get(`${s.id}|${item.id}|${q.key}`);
+                            const skipped = gateSkipLabel(item.id, s.sexual_activity);
                             const isPresence = q.type === "presence";
                             const color = !a
                               ? "bg-gray-50 text-gray-300"
@@ -688,10 +697,10 @@ export default function PatientDashboardPage() {
                             return (
                               <td key={s.id} className="px-2 py-1.5 text-center">
                                 <span
-                                  title={rawTitle(a, q.type)}
+                                  title={skipped ?? rawTitle(a, q.type)}
                                   className={`inline-flex min-w-9 h-8 px-1.5 items-center justify-center rounded-lg text-xs font-bold cursor-default ${color}`}
                                 >
-                                  {rawLabel(a, q.type)}
+                                  {skipped ? <span className="font-normal text-gray-400">N/A</span> : rawLabel(a, q.type)}
                                 </span>
                               </td>
                             );

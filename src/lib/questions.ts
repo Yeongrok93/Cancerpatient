@@ -1348,3 +1348,40 @@ export function getTotalQuestionCount(sex?: Sex | null): number {
 export function getItemsByCategory(category: string, sex?: Sex | null): SurveyItem[] {
   return getItemsFor(sex).filter((item) => item.category === category);
 }
+
+/**
+ * Items that can only be answered after sexual activity: 발기 유지, 사정, 오르가즘 지연·불능, 성교통.
+ * They are asked only when the patient answers 예 to the gate question. 성욕 감소 (68) is always asked.
+ */
+export const SEXUAL_ACTIVITY_ITEM_IDS: readonly number[] = [66, 67, 69, 70, 71];
+/** The gate question is shown at the top of this section. */
+export const SEXUAL_ACTIVITY_CATEGORY = "성기능";
+export const SEXUAL_ACTIVITY_QUESTION = "지난 7일 동안 성생활(성관계·자위 등)이 있었나요?";
+
+export type SexualActivity = "yes" | "no" | "decline";
+
+export const SEXUAL_ACTIVITY_OPTIONS: { value: SexualActivity; label: string }[] = [
+  { value: "yes", label: "예" },
+  { value: "no", label: "아니오" },
+  { value: "decline", label: "답하고 싶지 않아요" },
+];
+
+export function parseSexualActivity(value: unknown): SexualActivity | null {
+  return value === "yes" || value === "no" || value === "decline" ? value : null;
+}
+
+/** Whether the survey screen shows / requires this item for the current gate answer (null = not answered yet). */
+export function isOpenForActivity(itemId: number, activity: SexualActivity | null): boolean {
+  return activity === "yes" || !SEXUAL_ACTIVITY_ITEM_IDS.includes(itemId);
+}
+
+/**
+ * Why a stored survey has no answer for this item: the gate closed it. Null when the item was asked, including
+ * surveys taken before the gate existed (activity null).
+ */
+export function gateSkipLabel(itemId: number, activity: string | null | undefined): string | null {
+  if (!SEXUAL_ACTIVITY_ITEM_IDS.includes(itemId)) return null;
+  if (activity === "no") return "해당없음(성생활 없음)";
+  if (activity === "decline") return "응답 원치 않음";
+  return null;
+}
