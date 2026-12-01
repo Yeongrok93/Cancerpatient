@@ -37,7 +37,7 @@ function dataId(code: string, lang: ReportLang, sex: Sex | null, sessions: Repor
     code,
     lang,
     sex,
-    sessions: sessions.map((s) => `${s.id}|${s.completed_at}`),
+    sessions: sessions.map((s) => `${s.id}|${s.completed_at}|${s.patientComment ?? ""}`),
     answers: canonAnswers,
     notes: notesText ? createHash("sha256").update(notesText).digest("hex").slice(0, 12) : "",
   });
@@ -61,7 +61,7 @@ export async function loadReportInput(code: string, opts: LoadReportOptions = {}
   const asOfDay = kstYmd(opts.asOf ?? new Date());
   const all = (
     await sql`
-      SELECT id, completed_at FROM survey_sessions
+      SELECT id, completed_at, additional_comments FROM survey_sessions
       WHERE patient_code = ${code} AND survey_type = 'pro_ctcae' AND is_complete = TRUE
       ORDER BY completed_at ASC
     `
@@ -70,6 +70,7 @@ export async function loadReportInput(code: string, opts: LoadReportOptions = {}
       id: String(s.id),
       completed_at: s.completed_at instanceof Date ? s.completed_at.toISOString() : (s.completed_at as string | null),
       week: i,
+      patientComment: s.additional_comments ? String(s.additional_comments) : null,
     }))
     .filter((s) => !s.completed_at || kstYmd(new Date(s.completed_at)) <= asOfDay) as ReportSession[];
 
