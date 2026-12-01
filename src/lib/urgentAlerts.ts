@@ -1,7 +1,7 @@
 // Server-only: 긴급 경보. When a 증상 설문 is submitted, drug-specific danger signs that are new or worse than in the
 // patient's previous survey trigger one text to the researcher (URGENT_NOTIFY_TO, else FOLLOWUP_NOTIFY_TO):
-// "[ADC연구 긴급] <이름>님(<번호>번) 설문 확인해주세요". The text carries no symptom or comment; the details are
-// stored in `urgent_alerts` and shown on the admin patient page.
+// "<이름>님(<번호>번) 기침 0→1, 호흡 곤란 0→1 확인해주세요" (symptoms + grade change, never the free-text comment).
+// The same detail is stored in `urgent_alerts` and shown on the admin patient page.
 //
 // A signal = an item below whose PRO-CTCAE composite grade reaches its `min` and is higher than in the previous
 // completed survey (no previous survey counts as 0). Thresholds were set on 2026-12-01 against the surveys so far
@@ -114,7 +114,7 @@ export async function notifyUrgent(sessionId: string): Promise<void> {
     }
     const who = found.name.trim() ? `${found.name.trim()}님(${found.code}번)` : `${found.code}번 환자`;
     try {
-      await sendSms({ to, from: sender, text: `[ADC연구 긴급] ${who} 설문 확인해주세요` });
+      await sendSms({ to, from: sender, text: `${who} ${describeSignals(found.signals)} 확인해주세요` });
       await sql`UPDATE urgent_alerts SET sent_at = NOW() WHERE session_id = ${sessionId}`;
     } catch (err) {
       const message = err instanceof Error ? err.message.slice(0, 300) : "unknown error";
