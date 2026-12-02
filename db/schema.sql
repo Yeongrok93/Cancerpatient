@@ -297,3 +297,13 @@ ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS tx_intent TEXT CHECK (tx_inte
 ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS tx_intent_other TEXT;
 ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS regimen_type TEXT CHECK (regimen_type IN ('mono','combo'));
 ALTER TABLE clinical_info ADD COLUMN IF NOT EXISTS combo_regimen TEXT;
+
+-- 참여신청 누적 10명 단위 알림 (src/lib/applicationMilestone.ts): one row per milestone (10, 20, …) already alerted.
+-- sent_at NULL = recorded as passed without a text (the 10 milestone, passed before the alert existed).
+CREATE TABLE IF NOT EXISTS application_milestones (
+  milestone  INTEGER PRIMARY KEY,
+  applicants INTEGER NOT NULL,
+  sent_at    TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+INSERT INTO application_milestones (milestone, applicants) VALUES (10, 16) ON CONFLICT DO NOTHING;

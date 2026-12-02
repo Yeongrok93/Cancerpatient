@@ -21,6 +21,7 @@ import {
 import { QLQ_QUESTIONS } from "./qlq-c30";
 import { sendSms } from "./solapi";
 import { notifyUrgent } from "./urgentAlerts";
+import { notifyApplicationMilestone } from "./applicationMilestone";
 import { headers } from "next/headers";
 import { clientIp, rateLimit } from "./rateLimit";
 import { formatMonthDay, kstToday, qlqStatus, qlqWindow } from "./surveySchedule";
@@ -209,6 +210,14 @@ export async function registerParticipant(input: {
       const message = err instanceof Error ? err.message.slice(0, 500) : "unknown error";
       await sql`UPDATE participants SET sms_notified = FALSE, sms_error = ${message} WHERE id = ${row.id}`;
     }
+  }
+
+  // 누적 신청자 10명 단위 알림. Best effort, never fails the registration.
+  try {
+    const { sender, recipients } = await smsConfig();
+    await notifyApplicationMilestone(sender, recipients);
+  } catch (err) {
+    console.error("Application milestone check failed:", err);
   }
 
   // Schedule the applicant's follow-up text. Best effort: it never fails the registration.
