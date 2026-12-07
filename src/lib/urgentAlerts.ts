@@ -1,11 +1,11 @@
-// Server-only: 긴급 경보. When a 증상 설문 is submitted, drug-specific danger signs that are new or worse than in the
-// patient's previous survey trigger one text to the researcher (URGENT_NOTIFY_TO, else FOLLOWUP_NOTIFY_TO):
+// Server-only: 긴급 경보. When a 증상 설문 is submitted, danger signs trigger one text to the researcher
+// (URGENT_NOTIFY_TO, else FOLLOWUP_NOTIFY_TO):
 // "<이름>님(<번호>번) 기침 0→1, 호흡 곤란 0→1 확인해주세요" (symptoms + grade change, never the free-text comment).
 // The same detail is stored in `urgent_alerts` and shown on the admin patient page.
 //
-// A signal = an item below whose PRO-CTCAE composite grade reaches its `min` and is higher than in the previous
-// completed survey (no previous survey counts as 0). Thresholds were set on 2026-12-01 against the surveys so far
-// (with every item at ≥ 1, 16 of 36 surveys would have alerted — mostly occasional mild chills or bruising).
+// A signal = an item below whose PRO-CTCAE composite grade reaches its `min`. Without `repeat` it must also be higher
+// than in the previous completed survey (no previous survey counts as 0).
+// 2026-12-07: 오한·호흡 곤란·기침 alert from Grade 1 on every survey, whatever the drug.
 // The lists are a starting point to be agreed with the physicians.
 
 import { sql } from "./db";
@@ -16,18 +16,18 @@ import { sendSms } from "./solapi";
 /** `repeat`: alert on every survey at or above `min`, even when the grade is the same as last time. */
 export type UrgentRule = { itemId: number; min: number; repeat?: boolean };
 
-/** Checked for every patient: 오한 (fever proxy — PRO-CTCAE has no fever item). */
-export const URGENT_COMMON: UrgentRule[] = [{ itemId: 74, min: 2 }];
-
 /**
- * By clinical_info.adc_drug. T-DXd: 호흡 곤란·기침 from Grade 1 on every survey while present (간질성 폐질환 — a
- * persisting symptom matters as much as a new one). T-DM1: 멍·코피 (혈소판 감소·출혈).
+ * Checked for every patient, on every survey while present: 오한 (fever proxy — PRO-CTCAE has no fever item),
+ * 호흡 곤란·기침 (간질성 폐질환 — a persisting symptom matters as much as a new one).
  */
+export const URGENT_COMMON: UrgentRule[] = [
+  { itemId: 74, min: 1, repeat: true },
+  { itemId: 19, min: 1, repeat: true },
+  { itemId: 20, min: 1, repeat: true },
+];
+
+/** By clinical_info.adc_drug. T-DM1: 멍·코피 (혈소판 감소·출혈). */
 export const URGENT_BY_DRUG: Record<string, UrgentRule[]> = {
-  "T-DXd": [
-    { itemId: 19, min: 1, repeat: true },
-    { itemId: 20, min: 1, repeat: true },
-  ],
   "T-DM1": [
     { itemId: 73, min: 2 },
     { itemId: 78, min: 2 },
