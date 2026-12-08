@@ -16,8 +16,10 @@ import { runDailyDigest, type DigestResult } from "./dailyDigest";
 
 export const REMINDER_AFTER_DAYS = 7;
 const LATE_GRACE_DAYS = 2;
-export const FOLLOWUP_AFTER_DAYS = 1; // 24h without a response after the reminder → tell the researcher
+// Days after the reminder on which the researcher is told that not a single answer has been saved.
+export const FOLLOWUP_DAYS = [1, 3, 5];
 const FOLLOWUP_WINDOW_DAYS = 6; // …but not for reminders older than this
+const followupKind = (day: number) => (day === 1 ? "pro_followup" : `pro_followup${day}`);
 const SITE_URL = (process.env.SITE_URL ?? "https://cancerpatient.vercel.app").replace(/\/+$/, "");
 
 function addDays(date: string, days: number): string {
@@ -151,32 +153,41 @@ export async function runReminders(opts: { dryRun?: boolean; today?: string } = 
 }
 
 /**
- * Patients who got a weekly reminder `FOLLOWUP_AFTER_DAYS` days ago (KST dates) and have not completed
- * a 증상 설문 since → one text to the researcher(s) in FOLLOWUP_NOTIFY_TO listing who needs a call.
- * Once per reminder: reminder_log gets a 'pro_followup' row with the same cycle_date.
+ * 1, 3 and 5 days (KST dates) after a weekly reminder: patients who have not saved a single 증상 설문 answer
+ * (and not completed one) → one text to the researcher(s) in FOLLOWUP_NOTIFY_TO listing who may need a call.
+ * A survey that was started (any saved answer) is not listed. A missed cron run sends only the latest due step.
+ * Once per reminder and step: reminder_log gets a 'pro_followup' / 'pro_followup3' / 'pro_followup5' row with the
+ * same cycle_date.
  */
 async function runFollowups(today: string, dryRun: boolean): Promise<FollowupResult> {
-  const rows = await sql`
-    SELECT r.participant_id, r.cycle_date::text AS cycle, p.name, p.patient_code
+  const candidates = await sql`
+    SELECT r.participant_id, r.cycle_date::text AS cycle, p.name, p.patient_code,
+      ${today}::date - (r.sent_at AT TIME ZONE 'Asia/Seoul')::date AS days,
+      ARRAY(SELECT f.kind FROM reminder_log f
+             WHERE f.participant_id = r.participant_id AND f.cycle_date = r.cycle_date) AS logged
     FROM reminder_log r JOIN participants p ON p.id = r.participant_id
     WHERE r.kind = 'pro_weekly' AND p.enrolled = TRUE AND p.withdrawn_on IS NULL AND p.patient_code IS NOT NULL
-      AND (r.sent_at AT TIME ZONE 'Asia/Seoul')::date + ${FOLLOWUP_AFTER_DAYS}::int <= ${today}::date
       AND (r.sent_at AT TIME ZONE 'Asia/Seoul')::date + ${FOLLOWUP_WINDOW_DAYS}::int >= ${today}::date
-      AND NOT EXISTS (
-        SELECT 1 FROM reminder_log f
-        WHERE f.participant_id = r.participant_id AND f.kind = 'pro_followup' AND f.cycle_date = r.cycle_date)
       AND NOT EXISTS (
         SELECT 1 FROM survey_sessions s
         WHERE s.patient_code = p.patient_code AND s.survey_type = 'pro_ctcae' AND s.is_complete AND s.completed_at > r.sent_at)
+      -- The survey reopens a day before the reminder, so answers saved shortly before it count too.
+      AND NOT EXISTS (
+        SELECT 1 FROM survey_answers a JOIN survey_sessions s ON s.id = a.session_id
+        WHERE s.patient_code = p.patient_code AND s.survey_type = 'pro_ctcae' AND NOT s.is_complete
+          AND a.created_at > r.sent_at - INTERVAL '2 days')
     ORDER BY p.patient_code
   `;
+  const rows = candidates.flatMap((r) => {
+    const step = FOLLOWUP_DAYS.filter((d) => d <= Number(r.days)).pop();
+    if (!step || (r.logged as string[]).includes(followupKind(step))) return [];
+    return [{ participant_id: r.participant_id, cycle: String(r.cycle), step, label: `${patientLabel(String(r.patient_code), String(r.name ?? ""))} ${r.days}일째` }];
+  });
   if (rows.length === 0) return { patients: [], sent: false };
 
-  const labels = rows.map((r) => patientLabel(String(r.patient_code), String(r.name ?? "")));
-  const text = [
-    `[미응답 안내] 설문 문자 발송 후 ${FOLLOWUP_AFTER_DAYS}일간 응답이 없어 연락이 필요합니다.`,
-    ...labels,
-  ].join("\n");
+  const message = (list: string[]) => ["[미응답 안내] 설문 문자 발송 후 저장된 답변이 없습니다.", ...list].join("\n");
+  const labels = rows.map((r) => r.label);
+  const text = message(labels);
   if (dryRun) return { patients: labels, sent: false, text };
 
   const sender = (process.env.SMS_SENDER ?? "").trim();
@@ -191,7 +202,7 @@ async function runFollowups(today: string, dryRun: boolean): Promise<FollowupRes
   for (let i = 0; i < rows.length; i++) {
     const claimed = await sql`
       INSERT INTO reminder_log (participant_id, kind, cycle_date)
-      VALUES (${rows[i].participant_id}, 'pro_followup', ${rows[i].cycle}::date)
+      VALUES (${rows[i].participant_id}, ${followupKind(rows[i].step)}, ${rows[i].cycle}::date)
       ON CONFLICT DO NOTHING RETURNING id
     `;
     if (claimed.length > 0) {
@@ -201,10 +212,7 @@ async function runFollowups(today: string, dryRun: boolean): Promise<FollowupRes
   }
   if (claimedIds.length === 0) return { patients: [], sent: false };
 
-  const finalText = [
-    `[미응답 안내] 설문 문자 발송 후 ${FOLLOWUP_AFTER_DAYS}일간 응답이 없어 연락이 필요합니다.`,
-    ...claimedLabels,
-  ].join("\n");
+  const finalText = message(claimedLabels);
   try {
     await sendSms({ to, from: sender, text: finalText });
     return { patients: claimedLabels, sent: true };

@@ -17,7 +17,7 @@ Next.js(App Router) + Neon Postgres, Vercel 배포.
   - 첫 설문을 시작하면 연구참여시작일이 자동 지정됨 (관리자 화면에서 수정 가능)
 - **환자별 링크** (`/s/<토큰>/<w0|pro|qlq>`): 관리자 화면에서 환자·설문별 링크를 복사해 전달. 본인확인 없이 바로 해당 설문이 시작됨 (토큰은 64자 무작위, 링크 소지자 = 해당 환자)
 - **안내 문자** (Vercel Cron, 매일 10시 KST): 연구참여 확인된 참여자에게 마지막 증상 설문 완료 7일 뒤 설문 링크·적립금 안내 문자 발송. 같은 완료분에는 한 번만 발송. 적립금은 증상 설문 1회당 10,000원 + 삶의 질 설문 완료 시 10,000원 추가
-- **미응답 알림**: 안내 문자 발송 1일(24시간) 뒤에도 증상 설문이 없으면 `FOLLOWUP_NOTIFY_TO` 번호로 "연락 필요" 문자 (환자별 1회)
+- **미응답 알림**: 안내 문자 발송 1·3·5일째에 증상 설문의 저장된 답변이 0개면 `FOLLOWUP_NOTIFY_TO` 번호로 알림 (단계별 1회, 작성 중인 사람은 제외)
 - **긴급 경보** (2026-12-01, `src/lib/urgentAlerts.ts`): 증상 설문 제출 순간, 위험 증상이 기준 Grade 이상이면 `URGENT_NOTIFY_TO`(없으면 `FOLLOWUP_NOTIFY_TO`) 번호로 "이름님(번호번) 기침 0→1, 호흡 곤란 0→1 확인해주세요" 문자 1통(증상명과 Grade 변화만, 자유의견 내용은 넣지 않음). 설문 1건당 최대 1회(`urgent_alerts`에 먼저 기록 후 발송), 문자 실패해도 설문 제출은 정상 처리. 규칙(2026-12-07 변경): 약제 관계없이 오한·호흡 곤란·기침 ≥1(같은 Grade로 계속돼도 매 설문 경보) · T-DM1 멍·코피 ≥2(직전 설문보다 올라갔을 때) (약제는 환자 정보의 ADC 약제, 첫 설문은 직전 0으로 간주). 기준은 교수님과 합의해 조정할 것
 - **아침 요약 문자** (2026-12-01, `src/lib/dailyDigest.ts`): 매일 10:00 크론 때 지난 요약 이후 **새로 완료된 증상·삶의 질 설문**과 **긴급 경보**를 1통으로 긴급 경보와 같은 번호에 발송. 새로 볼 것이 없으면 안 보냄. 토·일은 건너뛰고 월요일에 주말분까지 모아 보냄(`daily_digests`에 발송 기록, 실패 시 다음 날 같은 기간 재시도). 미리보기는 크론 `?dry=1`의 `digest`
 - **신청자 10명 단위 알림** (2026-12-02, `src/lib/applicationMilestone.ts`): 참여신청이 들어올 때마다 누적 신청자 수(연락처 기준 중복 제거, 설문조사·면담·확정 여부 무관)를 세어 **10의 배수에 처음 도달하면** 참여신청 알림과 같은 수신번호로 "누적 신청자 N명 달성 (목표 150명)" 문자 1통. `application_milestones`로 구간당 1회만, 발송 실패 시 다음 신청 때 재시도. 도입 때 10명 구간은 이미 지난 것으로 기록해 소급 발송 없음(다음은 20명)
@@ -85,14 +85,14 @@ npm run dev
 | 질문 | 조회 대상 |
 |---|---|
 | 설문 제출 여부 | `survey_sessions` (`survey_type`, `is_complete`, `started_at`, `completed_at`) + 응답 수. 증상은 `survey_answers`, 삶의 질은 `qlq_c30_answers`, 기본정보는 `w0_answers`에 따로 저장 (`survey_answers`만 보면 기본정보·삶의 질이 0으로 보임) |
-| 문자 발송 이력 | `reminder_log` (`pro_weekly` 안내, `pro_followup` 미응답 알림, `cycle_date`, `sent_at`) |
+| 문자 발송 이력 | `reminder_log` (`pro_weekly` 안내, `pro_followup`·`pro_followup3`·`pro_followup5` 미응답 알림, `cycle_date`, `sent_at`) |
 | 신청자·링크 문자 상태 | `participants`의 `applicant_sms_*`, `links_sms_*`, 연구팀 알림은 `sms_notified`/`sms_error` |
 | 신청·등록 현황 | `participants` (`patient_code`가 NULL이면 번호 미부여, `enrolled`, `study_start_date`, `next_reminder_on`) |
 | 마지막 투여일 / 다음 외래 | `adc_doses`, `clinic_visits` |
 | 증상 부담 | PRO-CTCAE 복합 등급 `computeItemGrade` (`src/lib/proctcaeGrading.ts`), 데이터는 `loadReportInput` (`src/lib/reportData.ts`) |
 | 삶의 질 점수 | `src/lib/qlqScoring.ts` (EORTC QLQ-C30 채점, 기능·전반 높을수록 좋음 / 증상 높을수록 나쁨) |
 
-**자동 문자 규칙 요약**: 매일 10:00(KST) 크론 실행 · 마지막 증상설문 완료 7일 뒤 안내(놓치면 2일까지 재시도) · 안내 1일 뒤에도 미응답이면 `FOLLOWUP_NOTIFY_TO`로 알림 · 증상설문은 완료 6일 뒤부터 다시 열림 · 삶의 질은 시작 시 1회(Baseline) 후 12주마다.
+**자동 문자 규칙 요약**: 매일 10:00(KST) 크론 실행 · 마지막 증상설문 완료 7일 뒤 안내(놓치면 2일까지 재시도) · 안내 1·3·5일째에 저장된 답변이 0개면 `FOLLOWUP_NOTIFY_TO`로 알림 · 증상설문은 완료 6일 뒤부터 다시 열림 · 삶의 질은 시작 시 1회(Baseline) 후 12주마다.
 
 **조회 스크립트를 쓸 때 주의**
 - SQL에서 숫자만 남길 때는 `regexp_replace(x, '[^0-9]', '', 'g')`를 씁니다. `'\\D'`는 이 DB 드라이버에서 아무것도 지우지 못합니다.
