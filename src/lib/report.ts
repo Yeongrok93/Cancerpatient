@@ -10,7 +10,7 @@ import { formatPatientCode } from "./patientLabel";
 import type { NotesSummary } from "./notesSummary";
 
 /** Bump when the layout or wording of the document changes. Printed in the footer. */
-export const REPORT_TEMPLATE_VERSION = "14";
+export const REPORT_TEMPLATE_VERSION = "16";
 
 /** `week`: position among all of the patient's completed surveys (0 = Baseline), kept when only a window is printed. */
 /** `patientComment`: the free text the patient wrote when submitting that survey. */
@@ -155,7 +155,7 @@ const COPY: Record<ReportLang, Copy> = {
     s3recent: (n) => ` · 최근 ${n}회`,
     s4: "PRO-CTCAE 증상부담 요약",
     sPatient: "환자 자유의견",
-    sPatientSub: "설문 제출 때 환자가 직접 쓴 글 (원문 그대로, 최신순)",
+    sPatientSub: "설문 제출 때 환자가 직접 쓴 글",
     noSessions: "완료된 증상 설문이 없습니다.",
     noneG3: "해당하는 증상이 없습니다.",
     noPrev: "이전 설문이 없어 비교할 수 없습니다.",
@@ -196,7 +196,7 @@ const COPY: Record<ReportLang, Copy> = {
     s3recent: (n) => ` · last ${n} surveys`,
     s4: "PRO-CTCAE Symptom Burden Summary",
     sPatient: "Patient Comments",
-    sPatientSub: "Written by the patient when submitting a survey (verbatim, untranslated; newest first)",
+    sPatientSub: "Written by the patient when submitting a survey",
     noSessions: "No completed symptom survey.",
     noneG3: "None.",
     noPrev: "No previous survey to compare with.",
