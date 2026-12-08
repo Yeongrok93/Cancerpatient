@@ -114,12 +114,6 @@ export async function loadReportInput(code: string, opts: LoadReportOptions = {}
   ) as ReportAnswer[];
 
   const lang: ReportLang = opts.lang ?? "ko";
-  // The notes are never printed on the hand-out. Their text only decides which symptoms are put first and
-  // starred in the summary (matched by name, locally — nothing is sent to an API).
-  const noteRows = await sql`
-    SELECT body FROM nursing_notes WHERE patient_code = ${code} AND body <> '' ORDER BY note_date DESC, created_at DESC
-  `;
-  const notesText = noteRows.map((n) => String(n.body)).join("\n");
   const notes: NotesSummary = { kind: "none" };
   const [ci] = await sql`SELECT report_comment FROM clinical_info WHERE patient_code = ${code}`;
   const comment = ci?.report_comment ? String(ci.report_comment) : "";
@@ -133,11 +127,10 @@ export async function loadReportInput(code: string, opts: LoadReportOptions = {}
     sessions,
     answers,
     notes,
-    notesText,
     period,
     comment,
     generatedAt: opts.asOf,
     autoPrint: opts.autoPrint,
-    dataId: dataId(code, lang, sex, sessions, answers, notesText + `|${period.mode}|${chemoDates.join(",")}|${comment}`),
+    dataId: dataId(code, lang, sex, sessions, answers, `|${period.mode}|${chemoDates.join(",")}|${comment}`),
   };
 }

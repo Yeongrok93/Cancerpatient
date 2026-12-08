@@ -10,7 +10,7 @@ import { formatPatientCode } from "./patientLabel";
 import type { NotesSummary } from "./notesSummary";
 
 /** Bump when the layout or wording of the document changes. Printed in the footer. */
-export const REPORT_TEMPLATE_VERSION = "16";
+export const REPORT_TEMPLATE_VERSION = "17";
 
 /** `week`: position among all of the patient's completed surveys (0 = Baseline), kept when only a window is printed. */
 /** `patientComment`: the free text the patient wrote when submitting that survey. */
@@ -46,8 +46,6 @@ export type ReportInput = {
   sessions: ReportSession[]; // completed 증상 설문, oldest first
   answers: ReportAnswer[];
   notes: NotesSummary;
-  /** Text of the researcher notes. It is never printed: symptoms it names are put first in the summary lines and starred. */
-  notesText?: string | null;
   /** Language of the whole document (default Korean). */
   lang?: ReportLang;
   /** Printed as 작성일. Defaults to now; pass a date to regenerate a document "as of" that day. */
@@ -454,70 +452,45 @@ function notesHtml(notes: NotesSummary, c: Copy): string {
 
 type KeyRow = { it: ItemSeries; cur: number | null; prev: number | null };
 
-/** Grade-3 items per category, e.g. "통증 4 · 수면, 피로 및 정서 3". */
-function categoryCounts(rows: KeyRow[], lang: ReportLang): string {
-  const counts = new Map<string, number>();
-  for (const r of rows) counts.set(r.it.item.category, (counts.get(r.it.item.category) ?? 0) + 1);
-  return [...counts.entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([cat, n]) => `${categoryLabel(cat, lang)} ${n}${lang === "ko" ? "개" : ""}`)
-    .join(", ");
-}
-
-/** Words in the researcher notes that mean a PRO-CTCAE symptom although the item has a different name. */
-const NOTE_ALIASES: Record<string, string[]> = {
-  불안감: ["불안"],
-  어지럼증: ["어지러"],
-  피로감: ["피로"],
-  슬픔: ["우울"],
-  Anxiety: ["anxiety", "anxious"],
-  Dizziness: ["dizz"],
-};
-
-/** Symptoms the researcher notes single out: the symptom's name (or an alias) appears in the notes. */
-function noteEmphasisIds(rows: KeyRow[], lang: ReportLang, notesText: string | null | undefined): Set<number> {
-  const text = (notesText ?? "").toLowerCase();
-  const ids = new Set<number>();
-  if (!text) return ids;
-  for (const r of rows) {
-    const main = termParts(r.it.item, lang).main;
-    const words = [main, ...(NOTE_ALIASES[main] ?? [])].map((w) => w.toLowerCase());
-    if (words.some((w) => w.length >= 2 && text.includes(w))) ids.add(r.it.item.id);
-  }
-  return ids;
-}
-
-/** A few terse lines for a doctor who reads only this box. Symptoms the notes single out come first in each list, marked ★. */
-function keyFindings(rows: KeyRow[], last: number, hasRef: boolean, refWord: string, lang: ReportLang, emph: Set<number>): string[] {
+/** A few terse lines for a doctor who reads only this box. */
+function keyFindings(rows: KeyRow[], last: number, hasRef: boolean, refWord: string, lang: ReportLang): string[] {
   if (last < 0) return [];
   const ko = lang === "ko";
-  const name = (r: KeyRow) => `${emph.has(r.it.item.id) ? "★ " : ""}${termParts(r.it.item, lang).main}`;
+  const name = (r: KeyRow) => termParts(r.it.item, lang).main;
   const join = (rs: KeyRow[], max = 5) => {
-    const ordered = [...rs].sort((x, y) => Number(emph.has(y.it.item.id)) - Number(emph.has(x.it.item.id)));
-    const shown = ordered.slice(0, max).map(name).join(", ");
-    return ordered.length > max ? shown + (ko ? ` 외 ${ordered.length - max}개` : ` +${ordered.length - max} more`) : shown;
+    const shown = rs.slice(0, max).map(name).join(", ");
+    return rs.length > max ? shown + (ko ? ` 외 ${rs.length - max}개` : ` +${rs.length - max} more`) : shown;
   };
   const hasPrev = hasRef;
   const graded = rows.filter((r) => r.cur !== null);
   const g3 = graded.filter((r) => r.cur === 3);
   const out: string[] = [];
 
-  // 1. Grade 3 count (with the reference survey's count) and where they cluster
+  // 1. Grade 3 now, then split against the reference survey. Every name is listed.
   const g3Prev = hasPrev ? rows.filter((r) => r.prev === 3).length : null;
-  const where = g3.length >= 2 ? `: ${categoryCounts(g3, lang)}` : "";
-  if (g3.length === 0) out.push(ko ? "Grade 3 증상 없음" : "No Grade 3 symptoms");
-  else
+  const ref = ko ? refWord : refWord.toLowerCase();
+  if (g3.length === 0) {
     out.push(
       ko
-        ? `Grade 3 증상 ${g3.length}개${g3Prev !== null ? ` (${refWord} ${g3Prev}개)` : ""}${where}`
-        : `Grade 3 symptoms: ${g3.length}${g3Prev !== null ? ` (${refWord} ${g3Prev})` : ""}${where}`
+        ? `지금 심한 증상(Grade 3) 없음${g3Prev !== null ? ` (${ref}에는 ${g3Prev}개)` : ""}`
+        : `No severe (Grade 3) symptoms now${g3Prev !== null ? ` (${g3Prev} at ${ref})` : ""}`
     );
-
-  // 2. newly Grade 3
-  if (hasPrev) {
-    const newG3 = g3.filter((r) => r.prev !== null && r.prev < 3);
-    if (newG3.length > 0) out.push(ko ? `새로 Grade 3 (${newG3.length}개): ${join(newG3)}` : `New Grade 3 (${newG3.length}): ${join(newG3)}`);
+  } else {
+    out.push(
+      ko
+        ? `지금 심한 증상(Grade 3) ${g3.length}개${g3Prev !== null ? ` (${ref}에는 ${g3Prev}개)` : ""}`
+        : `Severe (Grade 3) symptoms now: ${g3.length}${g3Prev !== null ? ` (${g3Prev} at ${ref})` : ""}`
+    );
+    const list = (rs: KeyRow[]) => rs.map(name).join(", ");
+    const worse = g3.filter((r) => r.prev !== null && r.prev < 3);
+    const still = g3.filter((r) => r.prev === 3);
+    const unknown = g3.filter((r) => r.prev === null);
+    if (!hasPrev) out.push(list(g3));
+    else {
+      if (worse.length > 0) out.push(ko ? `${ref}보다 심해진 것: ${list(worse)}` : `Worse than at ${ref}: ${list(worse)}`);
+      if (still.length > 0) out.push(ko ? `${ref}에도 심했던 것: ${list(still)}` : `Also severe at ${ref}: ${list(still)}`);
+      if (unknown.length > 0) out.push(ko ? `${ref} 응답 없음: ${list(unknown)}` : `Not answered at ${ref}: ${list(unknown)}`);
+    }
   }
 
   // 3. daily-life interference reported as "quite a bit" or more
@@ -595,13 +568,12 @@ export function renderReportHtml(input: ReportInput): string {
   const grade3Rows = rows.filter((r) => r.grade3);
   const upRows = rows.filter((r) => r.increased && !r.grade3);
 
-  const emph = noteEmphasisIds(rows, lang, input.notesText);
   const itemHtml = (r: Row, withResponse: boolean): string => {
     const { main, note } = termParts(r.it.item, lang);
     const same = r.prev !== null && r.cur === r.prev;
     return `<div class="it">
       <div class="gg">${gradeBox(r.prev)}<span class="ar${r.increased ? " up" : ""}">${r.increased ? "▲" : "→"}</span>${gradeBox(r.cur)}</div>
-      <div class="tx"><b>${esc(main)}</b>${emph.has(r.it.item.id) ? `<span class="star">★</span>` : ""}${note ? `<span class="note"> ${esc(note)}</span>` : ""}${same ? `<span class="same">${esc(c.same)}</span>` : ""}${
+      <div class="tx"><b>${esc(main)}</b>${note ? `<span class="note"> ${esc(note)}</span>` : ""}${same ? `<span class="same">${esc(c.same)}</span>` : ""}${
         withResponse ? responseHtml(shortAnswers(r.it, last, c)) : ""
       }</div>
       ${showSpark ? sparkline(r.it.grades) : ""}
@@ -655,7 +627,7 @@ export function renderReportHtml(input: ReportInput): string {
         .concat(markers.tail.filter((e) => e.kind === "missed").map(missedBox))
         .join(`<span class="ar">→</span>`);
       const dir = r.lastG > (r.it.grades[0] ?? 0) ? "▲" : r.lastG < (r.it.grades[0] ?? 0) ? "▼" : "";
-      return `<div class="tj"><div class="gg">${boxes}</div><b>${esc(termParts(r.it.item, lang).main)}</b>${emph.has(r.it.item.id) ? `<span class="star">★</span>` : ""}${dir ? `<span class="dir">${dir}</span>` : ""}</div>`;
+      return `<div class="tj"><div class="gg">${boxes}</div><b>${esc(termParts(r.it.item, lang).main)}</b>${dir ? `<span class="dir">${dir}</span>` : ""}</div>`;
     };
     const blocks = CATEGORIES.map((category) => {
       const inCat = list.filter((r) => r.it.item.category === category);
@@ -740,7 +712,6 @@ export function renderReportHtml(input: ReportInput): string {
   ul.notes { margin: 3px 0 0; padding-left: 16px; } ul.notes li { margin: 2px 0; }
   .sample { border: 1px dashed #111; padding: 3px 7px; font-size: 8pt; margin: 4px 0 0; }
   section.notes-block { break-inside: avoid; }
-  .star { margin-left: 4px; font-size: 8.5pt; }
   footer { margin-top: 5px; padding-top: 4px; border-top: 1px solid #999; font-size: 8pt; color: #333; display: flex; justify-content: space-between; gap: 12px; }
   .bar { position: sticky; top: 0; background: #111; color: #fff; padding: 8px 14px; font-size: 10pt; display: flex; justify-content: space-between; align-items: center; }
   .bar button { font: inherit; padding: 4px 12px; border: 1px solid #fff; background: #fff; color: #111; cursor: pointer; }
@@ -762,7 +733,7 @@ ${input.autoPrint ? `<div class="bar"><span>${esc(c.printBar)}</span><button onc
       ? ""
       : `<section class="notes-block">
     <h2>${trajSection ? 5 : 4}. ${esc(c.s4)}</h2>
-    ${keyFindingsHtml(keyFindings(rows, last, ref >= 0, c.refShort[refKey], lang, emph), input.comment)}
+    ${keyFindingsHtml(keyFindings(rows, last, ref >= 0, c.refShort[refKey], lang), input.comment)}
   </section>`
   }
 
