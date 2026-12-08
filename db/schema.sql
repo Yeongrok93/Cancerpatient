@@ -307,3 +307,6 @@ CREATE TABLE IF NOT EXISTS application_milestones (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 INSERT INTO application_milestones (milestone, applicants) VALUES (10, 16) ON CONFLICT DO NOTHING;
+
+-- One-off researcher reminder shown in that visit's calendar title only (src/lib/gcal.ts). Set directly in the database.
+ALTER TABLE clinic_visits ADD COLUMN IF NOT EXISTS calendar_memo TEXT;

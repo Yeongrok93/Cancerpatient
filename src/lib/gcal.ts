@@ -5,7 +5,8 @@
 //   GCAL_PRIVATE_KEY    its private key (the "private_key" field of the JSON key; "\n" escapes are fine)
 //   GCAL_CALENDAR_ID    the calendar shared with that service account ("Make changes to events")
 //
-// Events: "<이름> 외래" (clinic_visits) and "<이름> 동의서" (participants.consent_form_date). No clinical text goes to Google.
+// Events: "<이름> 외래" (clinic_visits) and "<이름> 동의서" (participants.consent_form_date). No clinical text goes to Google,
+// except a short reminder the researcher puts on one visit (clinic_visits.calendar_memo → "<이름> 외래 (메모)").
 // reconcileCalendar() is idempotent: it makes the calendar match the table, so it can run after every
 // change and daily from the cron as a safety net for edits made straight in the database.
 
@@ -95,7 +96,7 @@ export async function reconcileCalendar(): Promise<CalendarSync> {
   if (!c) return out;
   try {
     const rows = await sql`
-      SELECT v.id, v.patient_code, v.visit_date::text AS d, to_char(v.visit_time, 'HH24:MI') AS t,
+      SELECT v.id, v.patient_code, v.calendar_memo AS memo, v.visit_date::text AS d, to_char(v.visit_time, 'HH24:MI') AS t,
              COALESCE((SELECT p.name FROM participants p WHERE p.patient_code = v.patient_code ORDER BY p.applied_at LIMIT 1), '') AS name
       FROM clinic_visits v
       WHERE v.patient_code IS NOT NULL AND v.visit_date >= ((NOW() AT TIME ZONE 'Asia/Seoul')::date - ${KEEP_PAST_DAYS}::int)
@@ -104,7 +105,7 @@ export async function reconcileCalendar(): Promise<CalendarSync> {
     const want = new Map<string, ReturnType<typeof toEvent>>();
     for (const r of rows) {
       const who = String(r.name ?? "").trim() || `#${r.patient_code}`;
-      const ev = toEvent({ id: String(r.id), prefix: "cv", label: `${who} 외래`, date: String(r.d), time: String(r.t) });
+      const ev = toEvent({ id: String(r.id), prefix: "cv", label: `${who} 외래${r.memo ? ` (${r.memo})` : ""}`, date: String(r.d), time: String(r.t) });
       want.set(ev.id, ev);
     }
     // 동의서 받는 날 (no time given → 10:00).
