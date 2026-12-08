@@ -1,7 +1,7 @@
 // Clinic hand-out ("진료용 요약"): the symptoms a doctor should look at first —
 // Grade 3 now, or Grade higher than at the previous survey — plus a short, data-derived
-// summary of the key PRO-CTCAE findings. Neither the patient's free-text comments (shown on the admin page only)
-// nor researcher notes are printed. Pure functions: data in, self-contained printable HTML out
+// summary of the key PRO-CTCAE findings, then the patient's own free-text comments, verbatim
+// (no researcher notes are printed). Pure functions: data in, self-contained printable HTML out
 // (A4, inline SVG; only the Grade boxes are coloured), aimed at a single page.
 
 import { SURVEY_ITEMS, CATEGORIES, RESPONSE_OPTIONS, itemApplies, type Sex, type SurveyItem, type QuestionType } from "./questions";
@@ -10,10 +10,11 @@ import { formatPatientCode } from "./patientLabel";
 import type { NotesSummary } from "./notesSummary";
 
 /** Bump when the layout or wording of the document changes. Printed in the footer. */
-export const REPORT_TEMPLATE_VERSION = "15";
+export const REPORT_TEMPLATE_VERSION = "14";
 
 /** `week`: position among all of the patient's completed surveys (0 = Baseline), kept when only a window is printed. */
-export type ReportSession = { id: string; completed_at: string | null; week?: number };
+/** `patientComment`: the free text the patient wrote when submitting that survey. */
+export type ReportSession = { id: string; completed_at: string | null; week?: number; patientComment?: string | null };
 
 /**
  * Which surveys the hand-out covers.
@@ -110,6 +111,8 @@ type Copy = {
   sTrajSub: string;
   s3recent: (n: number) => string;
   s4: string;
+  sPatient: string;
+  sPatientSub: string;
   noSessions: string;
   noneG3: string;
   noPrev: string;
@@ -151,6 +154,8 @@ const COPY: Record<ReportLang, Copy> = {
     sTrajSub: "현재 Grade 3이 아닌 증상 중 Grade 2 이상이었던 것",
     s3recent: (n) => ` · 최근 ${n}회`,
     s4: "PRO-CTCAE 증상부담 요약",
+    sPatient: "환자 자유의견",
+    sPatientSub: "설문 제출 때 환자가 직접 쓴 글 (원문 그대로, 최신순)",
     noSessions: "완료된 증상 설문이 없습니다.",
     noneG3: "해당하는 증상이 없습니다.",
     noPrev: "이전 설문이 없어 비교할 수 없습니다.",
@@ -190,6 +195,8 @@ const COPY: Record<ReportLang, Copy> = {
     sTrajSub: "Symptoms not at Grade 3 now that reached Grade 2+",
     s3recent: (n) => ` · last ${n} surveys`,
     s4: "PRO-CTCAE Symptom Burden Summary",
+    sPatient: "Patient Comments",
+    sPatientSub: "Written by the patient when submitting a survey (verbatim, untranslated; newest first)",
     noSessions: "No completed symptom survey.",
     noneG3: "None.",
     noPrev: "No previous survey to compare with.",
@@ -535,6 +542,26 @@ function keyFindingsHtml(lines: string[], comment?: string | null): string {
   return `<ul class="notes">${first}${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>`;
 }
 
+/** The patient's own words for each printed survey that has any, newest first. Never shortened or rewritten. */
+function patientCommentsHtml(sessions: ReportSession[], c: Copy, num: number): string {
+  const items = sessions
+    .map((s, i) => {
+      const text = (s.patientComment ?? "")
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean)
+        .join(" / ");
+      return text ? `<li><b>${esc(weekName(sessions, i, c))} (${mmdd(s.completed_at)})</b> ${esc(text)}</li>` : "";
+    })
+    .filter(Boolean)
+    .reverse();
+  if (items.length === 0) return "";
+  return `<section class="notes-block">
+    <h2>${num}. ${esc(c.sPatient)} <span class="cnt">${esc(c.sPatientSub)}</span></h2>
+    <ul class="notes pc">${items.join("")}</ul>
+  </section>`;
+}
+
 // ── the document ────────────────────────────────────────────────────────
 
 export function renderReportHtml(input: ReportInput): string {
@@ -738,6 +765,8 @@ ${input.autoPrint ? `<div class="bar"><span>${esc(c.printBar)}</span><button onc
     ${keyFindingsHtml(keyFindings(rows, last, ref >= 0, c.refShort[refKey], lang, emph), input.comment)}
   </section>`
   }
+
+  ${patientCommentsHtml(sessions, c, trajSection ? 6 : 5)}
 
   <footer>
     <span>${esc(c.footerTitle)}</span>
