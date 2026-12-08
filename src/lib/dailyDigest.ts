@@ -50,7 +50,7 @@ export async function runDailyDigest(today: string, dryRun: boolean): Promise<Di
   }
   const lines = [`[설문 요약 ${md(today)}]`];
   if (urgent.length > 0) {
-    lines.push(`긴급 ${urgent.length}건`);
+    lines.push(`확인 필요 ${urgent.length}건`); // the word "긴급" gets the text caught by the phone's spam filter
     for (const u of urgent) lines.push(`- ${patientLabel(String(u.patient_code), u.name)} ${u.detail}`);
   }
   if (surveys.length > 0) {
