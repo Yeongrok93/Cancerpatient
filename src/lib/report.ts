@@ -10,7 +10,7 @@ import { formatPatientCode } from "./patientLabel";
 import type { NotesSummary } from "./notesSummary";
 
 /** Bump when the layout or wording of the document changes. Printed in the footer. */
-export const REPORT_TEMPLATE_VERSION = "17";
+export const REPORT_TEMPLATE_VERSION = "18";
 
 /** `week`: position among all of the patient's completed surveys (0 = Baseline), kept when only a window is printed. */
 /** `patientComment`: the free text the patient wrote when submitting that survey. */
@@ -94,12 +94,8 @@ type Copy = {
   pageTitle: (name: string) => string;
   issued: string;
   s1: string;
-  s2: (ref: string) => string;
-  refPrev: string;
-  refBaseline: string;
-  refPreChemo: string;
-  refFirst: string;
-  refShort: { prev: string; baseline: string; preChemo: string; first: string };
+  /** Dates (M/D) of the reference and latest surveys; none when there is nothing to compare with. */
+  s2: (from?: string, to?: string) => string;
   chemoMark: (d: string) => string;
   missedRow: (d: string) => string;
   missedBar: string;
@@ -137,12 +133,7 @@ const COPY: Record<ReportLang, Copy> = {
     pageTitle: (n) => `${n} PRO-CTCAE 증상 설문 요약`,
     issued: "작성일",
     s1: "1. 현재 Grade 3 (중증) 증상",
-    s2: (ref) => `2. ${ref}보다 Grade가 올라간 증상`,
-    refPrev: "이전 설문",
-    refBaseline: "Baseline",
-    refPreChemo: "항암 전 설문",
-    refFirst: "기간 첫 설문",
-    refShort: { prev: "이전", baseline: "Baseline", preChemo: "항암 전", first: "기간 첫 설문" },
+    s2: (from, to) => (from ? `2. ${from}보다 ${to}에 심해진 증상` : "2. 심해진 증상"),
     chemoMark: (d) => `항암 ${d}`,
     missedRow: (d) => `미작성 (${d})`,
     missedBar: "N/A · 증상부담이 심해 설문 작성 참여하지 못함",
@@ -178,12 +169,7 @@ const COPY: Record<ReportLang, Copy> = {
     pageTitle: (n) => `${n} – PRO-CTCAE Symptom Summary`,
     issued: "Date",
     s1: "1. Current Grade 3 (Severe) Symptoms",
-    s2: (ref) => `2. Symptoms with a Higher Grade than the ${ref}`,
-    refPrev: "Previous Survey",
-    refBaseline: "Baseline",
-    refPreChemo: "Pre-treatment Survey",
-    refFirst: "First Survey of the Period",
-    refShort: { prev: "previous", baseline: "baseline", preChemo: "pre-treatment", first: "first of period" },
+    s2: (from, to) => (from ? `2. Symptoms Worse on ${to} than on ${from}` : "2. Worsened Symptoms"),
     chemoMark: (d) => `Treatment ${d}`,
     missedRow: (d) => `Not done (${d})`,
     missedBar: "N/A · survey not done, symptom burden not measured",
@@ -236,6 +222,9 @@ function mmdd(iso: string | null): string {
   const [, m, d] = kstDate(new Date(iso)).split("-");
   return `${m}.${d}`;
 }
+
+/** "12/2", for sentences. */
+const shortDay = (iso: string | null) => mmdd(iso).split(".").map(Number).join("/");
 
 /** Week label of the survey at position `i` of the printed list (its week among all the patient's surveys). */
 function weekName(sessions: ReportSession[], i: number, c: Copy): string {
@@ -453,7 +442,7 @@ function notesHtml(notes: NotesSummary, c: Copy): string {
 type KeyRow = { it: ItemSeries; cur: number | null; prev: number | null };
 
 /** A few terse lines for a doctor who reads only this box. */
-function keyFindings(rows: KeyRow[], last: number, hasRef: boolean, refWord: string, lang: ReportLang): string[] {
+function keyFindings(rows: KeyRow[], last: number, from: string | undefined, to: string, lang: ReportLang): string[] {
   if (last < 0) return [];
   const ko = lang === "ko";
   const name = (r: KeyRow) => termParts(r.it.item, lang).main;
@@ -461,25 +450,24 @@ function keyFindings(rows: KeyRow[], last: number, hasRef: boolean, refWord: str
     const shown = rs.slice(0, max).map(name).join(", ");
     return rs.length > max ? shown + (ko ? ` 외 ${rs.length - max}개` : ` +${rs.length - max} more`) : shown;
   };
-  const hasPrev = hasRef;
+  const hasPrev = from !== undefined;
   const graded = rows.filter((r) => r.cur !== null);
   const g3 = graded.filter((r) => r.cur === 3);
   const out: string[] = [];
 
   // 1. Grade 3 now, then split against the reference survey. Every name is listed.
   const g3Prev = hasPrev ? rows.filter((r) => r.prev === 3).length : null;
-  const ref = ko ? refWord : refWord.toLowerCase();
   if (g3.length === 0) {
     out.push(
       ko
-        ? `지금 심한 증상(Grade 3) 없음${g3Prev !== null ? ` (${ref}에는 ${g3Prev}개)` : ""}`
-        : `No severe (Grade 3) symptoms now${g3Prev !== null ? ` (${g3Prev} at ${ref})` : ""}`
+        ? `${to} 심한 증상(Grade 3) 없음${g3Prev !== null ? ` (${from}에는 ${g3Prev}개)` : ""}`
+        : `No severe (Grade 3) symptoms on ${to}${g3Prev !== null ? ` (${g3Prev} on ${from})` : ""}`
     );
   } else {
     out.push(
       ko
-        ? `지금 심한 증상(Grade 3) ${g3.length}개${g3Prev !== null ? ` (${ref}에는 ${g3Prev}개)` : ""}`
-        : `Severe (Grade 3) symptoms now: ${g3.length}${g3Prev !== null ? ` (${g3Prev} at ${ref})` : ""}`
+        ? `${to} 심한 증상(Grade 3) ${g3.length}개${g3Prev !== null ? ` (${from}에는 ${g3Prev}개)` : ""}`
+        : `Severe (Grade 3) symptoms on ${to}: ${g3.length}${g3Prev !== null ? ` (${g3Prev} on ${from})` : ""}`
     );
     const list = (rs: KeyRow[]) => rs.map(name).join(", ");
     const worse = g3.filter((r) => r.prev !== null && r.prev < 3);
@@ -487,9 +475,9 @@ function keyFindings(rows: KeyRow[], last: number, hasRef: boolean, refWord: str
     const unknown = g3.filter((r) => r.prev === null);
     if (!hasPrev) out.push(list(g3));
     else {
-      if (worse.length > 0) out.push(ko ? `${ref}보다 심해진 것: ${list(worse)}` : `Worse than at ${ref}: ${list(worse)}`);
-      if (still.length > 0) out.push(ko ? `${ref}에도 심했던 것: ${list(still)}` : `Also severe at ${ref}: ${list(still)}`);
-      if (unknown.length > 0) out.push(ko ? `${ref} 응답 없음: ${list(unknown)}` : `Not answered at ${ref}: ${list(unknown)}`);
+      if (worse.length > 0) out.push(ko ? `${from}보다 ${to}에 Grade 3으로 심해진 것: ${list(worse)}` : `Became Grade 3 between ${from} and ${to}: ${list(worse)}`);
+      if (still.length > 0) out.push(ko ? `${from}에도 심했던 것: ${list(still)}` : `Also severe on ${from}: ${list(still)}`);
+      if (unknown.length > 0) out.push(ko ? `${from} 응답 없음: ${list(unknown)}` : `Not answered on ${from}: ${list(unknown)}`);
     }
   }
 
@@ -505,7 +493,7 @@ function keyFindings(rows: KeyRow[], last: number, hasRef: boolean, refWord: str
   // 4. improvement
   if (hasPrev) {
     const better = graded.filter((r) => r.prev !== null && r.prev >= 2 && r.cur! < r.prev);
-    if (better.length > 0) out.push(ko ? `호전 (${better.length}개): ${join(better)}` : `Improved (${better.length}): ${join(better)}`);
+    if (better.length > 0) out.push(ko ? `${from}보다 ${to}에 좋아진 것 (${better.length}개): ${join(better)}` : `Better on ${to} than on ${from} (${better.length}): ${join(better)}`);
   }
   return out;
 }
@@ -551,11 +539,8 @@ export function renderReportHtml(input: ReportInput): string {
   const period = input.period;
   const mode = period?.mode ?? "all";
   const ref = last < 1 ? -1 : mode === "all" ? last - 1 : 0;
-  const preChemo = mode === "cycle" && period?.chemo && ref === 0 && sessionDay(sessions[0]) <= period.chemo;
-  const refKey: keyof Copy["refShort"] =
-    mode === "all" ? "prev" : mode === "first" && sessions[0]?.week === 0 ? "baseline" : preChemo ? "preChemo" : mode === "cycle" ? "first" : "prev";
-  const refName = { prev: c.refPrev, baseline: c.refBaseline, preChemo: c.refPreChemo, first: c.refFirst }[refKey];
-  const prevLabel = ref >= 0 ? `${weekName(sessions, ref, c)} (${mmdd(sessions[ref].completed_at)})` : null;
+  const from = ref >= 0 ? shortDay(sessions[ref].completed_at) : undefined;
+  const to = last >= 0 ? shortDay(sessions[last].completed_at) : "";
   const markers = timelineEvents(sessions, period?.chemoDates ?? [], period?.asOf ?? kstDate(generatedAt));
 
 
@@ -651,8 +636,8 @@ export function renderReportHtml(input: ReportInput): string {
     <h2>${esc(c.s1)}</h2>
     ${grade3Rows.length === 0 ? `<p class="none">${esc(c.noneG3)}</p>` : columnsHtml(grade3Rows, true)}
 
-    <h2>${esc(c.s2(refName))}${prevLabel ? ` <span class="cnt">${esc(prevLabel)}</span>` : ""}</h2>
-    ${!prevLabel ? `<p class="none">${esc(c.noPrev)}</p>` : upRows.length === 0 ? `<p class="none">${esc(c.noneG3)}</p>` : chipRowsHtml(upRows)}
+    <h2>${esc(c.s2(from, to))}</h2>
+    ${!from ? `<p class="none">${esc(c.noPrev)}</p>` : upRows.length === 0 ? `<p class="none">${esc(c.noneG3)}</p>` : chipRowsHtml(upRows)}
 
     <h2>${esc(c.s3)} <span class="cnt">${esc(c.s3sub)}${sessions.length > MAX_TREND_ROWS ? esc(c.s3recent(MAX_TREND_ROWS)) : ""}</span></h2>
     ${distributionChart(series, sessions, c, markers)}
@@ -733,7 +718,7 @@ ${input.autoPrint ? `<div class="bar"><span>${esc(c.printBar)}</span><button onc
       ? ""
       : `<section class="notes-block">
     <h2>${trajSection ? 5 : 4}. ${esc(c.s4)}</h2>
-    ${keyFindingsHtml(keyFindings(rows, last, ref >= 0, c.refShort[refKey], lang), input.comment)}
+    ${keyFindingsHtml(keyFindings(rows, last, from, to, lang), input.comment)}
   </section>`
   }
 
