@@ -377,18 +377,13 @@ function SurveyContent() {
       return;
     }
     if (askLastDose && !doseDraftIsValid(dose)) {
-      alert("첫 화면의 '마지막 표적항암제 투여일'을 먼저 골라 주세요. 첫 화면으로 이동합니다.");
       setDoseError(true);
-      setCategoryIdx(0);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      document.getElementById("last-dose")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     if (askNextVisit && !visitDraftIsValid(visit)) {
-      // The question sits on the first screen; a resumed survey may have skipped past it.
-      alert("첫 화면의 '다음 외래 날짜와 시간'을 먼저 골라 주세요. 첫 화면으로 이동합니다.");
       setVisitError(true);
-      setCategoryIdx(0);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      document.getElementById("next-visit")?.scrollIntoView({ behavior: "smooth", block: "center" });
       return;
     }
     setSubmitting(true);
@@ -411,6 +406,16 @@ function SurveyContent() {
 
   const isLast = categoryIdx === categories.length - 1;
   const unansweredCount = getUnansweredItems(currentItems).length;
+  // 마지막 화면 제출 전에 아직 입력되지 않은 필수 질문 (첫 화면에 있던 것을 마지막에도 보여 준다)
+  const missingDose = askLastDose && !doseDraftIsValid(dose);
+  const missingVisit = askNextVisit && !visitDraftIsValid(visit);
+  const submitLabel = unansweredCount > 0
+    ? `답하지 않은 문항이 ${unansweredCount}개 있어요`
+    : missingVisit
+    ? "다음 외래 일정을 입력해 주세요"
+    : missingDose
+    ? "마지막 투여일을 입력해 주세요"
+    : "설문 완료 및 제출 ✓";
 
   let firstErrorSet = false;
 
@@ -602,6 +607,28 @@ function SurveyContent() {
         })}
       </div>
 
+      {/* 마지막 화면에서도 같은 질문을 보여 준다 (첫 화면을 지나쳤거나 이어서 작성하는 경우) */}
+      {isLast && categoryIdx > 0 && askLastDose && (
+        <LastDoseField
+          value={dose}
+          onChange={(v) => {
+            setDose(v);
+            setDoseError(false);
+          }}
+          showError={doseError}
+        />
+      )}
+      {isLast && categoryIdx > 0 && askNextVisit && (
+        <NextVisitField
+          value={visit}
+          onChange={(v) => {
+            setVisit(v);
+            setVisitError(false);
+          }}
+          showError={visitError}
+        />
+      )}
+
       {/* 추가 의견 (선택) */}
       {isLast && (
         <div className="card space-y-3">
@@ -647,12 +674,12 @@ function SurveyContent() {
             onClick={handleSubmit}
             disabled={submitting}
             className={`flex-[2] min-h-[64px] px-2 text-lg text-white font-bold rounded-xl transition-colors ${
-              unansweredCount > 0
+              unansweredCount > 0 || missingDose || missingVisit
                 ? "bg-amber-600 hover:bg-amber-700"
                 : "bg-green-600 hover:bg-green-700"
             } disabled:bg-gray-200 disabled:text-gray-500`}
           >
-            {submitting ? "제출 중..." : unansweredCount > 0 ? `답하지 않은 문항이 ${unansweredCount}개 있어요` : "설문 완료 및 제출 ✓"}
+            {submitting ? "제출 중..." : submitLabel}
           </button>
         )}
       </div>
