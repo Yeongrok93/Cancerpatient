@@ -417,6 +417,13 @@ function SurveyContent() {
     ? "마지막 투여일을 입력해 주세요"
     : "설문 완료 및 제출 ✓";
 
+  // 모든 문항에 답했는지 (어느 화면에 있든). 답은 다 했는데 제출을 안 누르는 경우가 있어 안내를 띄운다.
+  const allAnswered =
+    loaded &&
+    categories.every(
+      (cat) => !(cat === SEXUAL_ACTIVITY_CATEGORY && !activity) && getUnansweredItems(visibleItems(cat)).length === 0
+    );
+
   let firstErrorSet = false;
 
   if (!sessionId) return null;
@@ -683,6 +690,30 @@ function SurveyContent() {
           </button>
         )}
       </div>
+
+      {/* 다 답했으면 화면 아래에 계속 보이는 제출 안내 (오른쪽 아래 문의 버튼 자리는 비워 둔다) */}
+      {allAnswered && !submitting && (
+        <div className="sticky bottom-3 z-30 mr-16 rounded-2xl border-2 border-green-600 bg-white p-3 shadow-xl space-y-2">
+          <p className="text-base font-bold text-gray-900 break-keep">
+            모든 문항에 답하셨어요. <span className="text-red-600">제출해야 끝나요.</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              if (!isLast) {
+                // 자유의견 칸이 있는 마지막 화면으로 먼저 보낸다
+                setCategoryIdx(categories.length - 1);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              } else {
+                handleSubmit();
+              }
+            }}
+            className="w-full min-h-[56px] rounded-xl bg-green-600 hover:bg-green-700 text-white text-lg font-bold"
+          >
+            {!isLast ? "마지막 화면으로 가서 제출하기 →" : submitLabel}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
