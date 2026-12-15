@@ -6,7 +6,7 @@
 //   GCAL_CALENDAR_ID    the calendar shared with that service account ("Make changes to events")
 //
 // Events: "<이름> 외래" (clinic_visits) and "<이름> 동의서" (participants.consent_form_date). No clinical text goes to Google,
-// except a short reminder the researcher puts on one visit (clinic_visits.calendar_memo → "<이름> 외래 (메모)").
+// except a short reminder the researcher puts on one visit (clinic_visits.calendar_memo → "<이름>(메모)" instead of "<이름> 외래").
 // reconcileCalendar() is idempotent: it makes the calendar match the table, so it can run after every
 // change and daily from the cron as a safety net for edits made straight in the database.
 
@@ -105,7 +105,7 @@ export async function reconcileCalendar(): Promise<CalendarSync> {
     const want = new Map<string, ReturnType<typeof toEvent>>();
     for (const r of rows) {
       const who = String(r.name ?? "").trim() || `#${r.patient_code}`;
-      const ev = toEvent({ id: String(r.id), prefix: "cv", label: `${who} 외래${r.memo ? ` (${r.memo})` : ""}`, date: String(r.d), time: String(r.t) });
+      const ev = toEvent({ id: String(r.id), prefix: "cv", label: r.memo ? `${who}(${r.memo})` : `${who} 외래`, date: String(r.d), time: String(r.t) });
       want.set(ev.id, ev);
     }
     // 동의서 받는 날 (no time given → 10:00).
