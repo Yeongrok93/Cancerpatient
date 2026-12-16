@@ -10,7 +10,7 @@ import { formatPatientCode } from "./patientLabel";
 import type { NotesSummary } from "./notesSummary";
 
 /** Bump when the layout or wording of the document changes. Printed in the footer. */
-export const REPORT_TEMPLATE_VERSION = "18";
+export const REPORT_TEMPLATE_VERSION = "19";
 
 /** `week`: position among all of the patient's completed surveys (0 = Baseline), kept when only a window is printed. */
 /** `patientComment`: the free text the patient wrote when submitting that survey. */
@@ -136,7 +136,7 @@ const COPY: Record<ReportLang, Copy> = {
     s2: (from, to) => (from ? `2. ${from}보다 ${to}에 심해진 증상` : "2. 심해진 증상"),
     chemoMark: (d) => `항암 ${d}`,
     missedRow: (d) => `미작성 (${d})`,
-    missedBar: "N/A · 증상부담이 심해 설문 작성 참여하지 못함",
+    missedBar: "N/A · 설문 미작성",
     s3: "3. 증상 부담 추이",
     s3sub: "설문별 Grade별 증상 수",
     sTraj: "4. 증상별 변화",
@@ -248,7 +248,7 @@ export type TimelineEvent = { kind: "chemo" | "missed"; date: string };
  * `tail` = after the last survey (up to the print date).
  *  - 항암일: a survey on the 항암일 itself counts as before treatment; 항암일 on/after the print date or on/before the
  *    first printed survey are left out.
- *  - Missed weeks: surveys are weekly, so a gap of about 2 weeks between two surveys (or from the last survey to the
+ *  - Missed weeks: surveys are weekly, so a gap of 13 days or more between two surveys (or from the last survey to the
  *    print date) means one survey week was skipped — shown as N/A rather than silently left out.
  */
 function timelineEvents(sessions: ReportSession[], chemoDates: string[], asOf: string): { before: TimelineEvent[][]; tail: TimelineEvent[] } {
@@ -263,7 +263,8 @@ function timelineEvents(sessions: ReportSession[], chemoDates: string[], asOf: s
   }
   const missed = (from: string, to: string, into: TimelineEvent[]) => {
     if (!from || !to) return;
-    const n = Math.round(dayGap(from, to) / 7) - 1;
+    // A late answer is not a skipped week: it counts only from 13 days (2 weeks less a day).
+    const n = Math.floor((dayGap(from, to) + 1) / 7) - 1;
     for (let k = 1; k <= n; k++) into.push({ kind: "missed", date: addDays(from, 7 * k) });
   };
   for (let i = 1; i < days.length; i++) missed(days[i - 1], days[i], before[i]);
