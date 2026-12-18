@@ -12,7 +12,7 @@ import { sendSms } from "./solapi";
 import { kstToday, qlqWindow } from "./surveySchedule";
 import { patientLabel } from "./patientLabel";
 import { rewardTotal } from "./rewards";
-import { runDailyDigest, type DigestResult } from "./dailyDigest";
+import { runDailyDigest, phoneList, type DigestResult, type DigestExtra } from "./dailyDigest";
 
 export const REMINDER_AFTER_DAYS = 7;
 const LATE_GRACE_DAYS = 2;
@@ -139,14 +139,21 @@ export async function runReminders(opts: { dryRun?: boolean; today?: string } = 
     }
   }
 
+  // The 미제출 알림 rides in the 아침 요약 when it can (weekday, same numbers); otherwise it is sent on its own.
+  let extra: DigestExtra | undefined;
+  const digestWith = async (e: DigestExtra) => {
+    extra = e;
+    result.digest = await runDailyDigest(today, dryRun, e);
+    return !!result.digest.withExtra && (dryRun || result.digest.sent);
+  };
   try {
-    result.followup = await runFollowups(today, dryRun);
+    result.followup = await runFollowups(today, dryRun, digestWith);
   } catch (err) {
     console.error("Follow-up check failed:", err);
     result.followup = { patients: [], sent: false, error: err instanceof Error ? err.message.slice(0, 300) : "unknown error" };
   }
   try {
-    result.digest = await runDailyDigest(today, dryRun);
+    if (!extra) result.digest = await runDailyDigest(today, dryRun);
   } catch (err) {
     console.error("Daily digest failed:", err);
     result.digest = { sent: false, error: err instanceof Error ? err.message.slice(0, 300) : "unknown error" };
@@ -161,7 +168,11 @@ export async function runReminders(opts: { dryRun?: boolean; today?: string } = 
  * latest due step. Once per reminder and step: reminder_log gets a 'pro_followup' / 'pro_followup3' /
  * 'pro_followup4' / 'pro_followup5' row with the same cycle_date.
  */
-async function runFollowups(today: string, dryRun: boolean): Promise<FollowupResult> {
+async function runFollowups(
+  today: string,
+  dryRun: boolean,
+  inDigest: (extra: DigestExtra) => Promise<boolean>
+): Promise<FollowupResult> {
   const candidates = await sql`
     SELECT r.participant_id, r.cycle_date::text AS cycle, p.name, p.patient_code,
       ${today}::date - (r.sent_at AT TIME ZONE 'Asia/Seoul')::date AS days,
@@ -192,10 +203,13 @@ async function runFollowups(today: string, dryRun: boolean): Promise<FollowupRes
   const message = (list: string[]) => ["[미제출 안내] 설문 문자 발송 후 아직 제출되지 않았습니다.", ...list].join("\n");
   const labels = rows.map((r) => r.label);
   const text = message(labels);
-  if (dryRun) return { patients: labels, sent: false, text };
+  const to = phoneList(process.env.FOLLOWUP_NOTIFY_TO);
+  if (dryRun) {
+    await inDigest({ text, to });
+    return { patients: labels, sent: false, text };
+  }
 
   const sender = (process.env.SMS_SENDER ?? "").trim();
-  const to = (process.env.FOLLOWUP_NOTIFY_TO ?? "").split(",").map((n) => n.replace(/\D/g, "")).filter(Boolean);
   if (!sender || to.length === 0) {
     return { patients: labels, sent: false, error: "SMS_SENDER / FOLLOWUP_NOTIFY_TO 환경변수가 설정되지 않았습니다." };
   }
@@ -218,7 +232,12 @@ async function runFollowups(today: string, dryRun: boolean): Promise<FollowupRes
 
   const finalText = message(claimedLabels);
   try {
-    await sendSms({ to, from: sender, text: finalText });
+    // A digest that fails or does not carry it falls through to a text of its own.
+    const carried = await inDigest({ text: finalText, to }).catch((err) => {
+      console.error("Daily digest failed:", err);
+      return false;
+    });
+    if (!carried) await sendSms({ to, from: sender, text: finalText });
     return { patients: claimedLabels, sent: true };
   } catch (err) {
     await sql`DELETE FROM reminder_log WHERE id = ANY(${claimedIds}::uuid[])`;
