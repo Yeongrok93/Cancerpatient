@@ -16,8 +16,10 @@ import { runDailyDigest, type DigestResult } from "./dailyDigest";
 
 export const REMINDER_AFTER_DAYS = 7;
 const LATE_GRACE_DAYS = 2;
-// Days after the reminder on which the researcher is told that not a single answer has been saved.
-export const FOLLOWUP_DAYS = [1, 3, 5];
+// Days after the reminder on which the researcher is told about a survey that is still not in. On day 1 only
+// patients with no saved answer are listed; from day 3 on, so are those who started but did not submit.
+export const FOLLOWUP_DAYS = [1, 3, 4, 5];
+const UNSUBMITTED_FROM_DAY = 3;
 const FOLLOWUP_WINDOW_DAYS = 6; // …but not for reminders older than this
 const followupKind = (day: number) => (day === 1 ? "pro_followup" : `pro_followup${day}`);
 const SITE_URL = (process.env.SITE_URL ?? "https://cancerpatient.vercel.app").replace(/\/+$/, "");
@@ -153,39 +155,41 @@ export async function runReminders(opts: { dryRun?: boolean; today?: string } = 
 }
 
 /**
- * 1, 3 and 5 days (KST dates) after a weekly reminder: patients who have not saved a single 증상 설문 answer
- * (and not completed one) → one text to the researcher(s) in FOLLOWUP_NOTIFY_TO listing who may need a call.
- * A survey that was started (any saved answer) is not listed. A missed cron run sends only the latest due step.
- * Once per reminder and step: reminder_log gets a 'pro_followup' / 'pro_followup3' / 'pro_followup5' row with the
- * same cycle_date.
+ * 1, 3, 4 and 5 days (KST dates) after a weekly reminder: patients who have not completed the 증상 설문 → one
+ * text to the researcher(s) in FOLLOWUP_NOTIFY_TO listing who may need a call. On day 1 a survey that was started
+ * (any saved answer) is left out; from day 3 it is listed with how far it got. A missed cron run sends only the
+ * latest due step. Once per reminder and step: reminder_log gets a 'pro_followup' / 'pro_followup3' /
+ * 'pro_followup4' / 'pro_followup5' row with the same cycle_date.
  */
 async function runFollowups(today: string, dryRun: boolean): Promise<FollowupResult> {
   const candidates = await sql`
     SELECT r.participant_id, r.cycle_date::text AS cycle, p.name, p.patient_code,
       ${today}::date - (r.sent_at AT TIME ZONE 'Asia/Seoul')::date AS days,
       ARRAY(SELECT f.kind FROM reminder_log f
-             WHERE f.participant_id = r.participant_id AND f.cycle_date = r.cycle_date) AS logged
+             WHERE f.participant_id = r.participant_id AND f.cycle_date = r.cycle_date) AS logged,
+      -- Symptoms saved in an unsubmitted survey. The survey reopens a day before the reminder, so answers
+      -- saved shortly before it count too.
+      (SELECT count(DISTINCT a.item_id)::int FROM survey_answers a JOIN survey_sessions s ON s.id = a.session_id
+        WHERE s.patient_code = p.patient_code AND s.survey_type = 'pro_ctcae' AND NOT s.is_complete
+          AND a.created_at > r.sent_at - INTERVAL '2 days') AS saved
     FROM reminder_log r JOIN participants p ON p.id = r.participant_id
     WHERE r.kind = 'pro_weekly' AND p.enrolled = TRUE AND p.withdrawn_on IS NULL AND p.patient_code IS NOT NULL
       AND (r.sent_at AT TIME ZONE 'Asia/Seoul')::date + ${FOLLOWUP_WINDOW_DAYS}::int >= ${today}::date
       AND NOT EXISTS (
         SELECT 1 FROM survey_sessions s
         WHERE s.patient_code = p.patient_code AND s.survey_type = 'pro_ctcae' AND s.is_complete AND s.completed_at > r.sent_at)
-      -- The survey reopens a day before the reminder, so answers saved shortly before it count too.
-      AND NOT EXISTS (
-        SELECT 1 FROM survey_answers a JOIN survey_sessions s ON s.id = a.session_id
-        WHERE s.patient_code = p.patient_code AND s.survey_type = 'pro_ctcae' AND NOT s.is_complete
-          AND a.created_at > r.sent_at - INTERVAL '2 days')
     ORDER BY p.patient_code
   `;
   const rows = candidates.flatMap((r) => {
     const step = FOLLOWUP_DAYS.filter((d) => d <= Number(r.days)).pop();
-    if (!step || (r.logged as string[]).includes(followupKind(step))) return [];
-    return [{ participant_id: r.participant_id, cycle: String(r.cycle), step, label: `${patientLabel(String(r.patient_code), String(r.name ?? ""))} ${r.days}일째` }];
+    const saved = Number(r.saved);
+    if (!step || (saved > 0 && step < UNSUBMITTED_FROM_DAY) || (r.logged as string[]).includes(followupKind(step))) return [];
+    const progress = saved > 0 ? `${saved}개 증상 저장, 제출 안 함` : "저장 없음";
+    return [{ participant_id: r.participant_id, cycle: String(r.cycle), step, label: `${patientLabel(String(r.patient_code), String(r.name ?? ""))} ${r.days}일째 (${progress})` }];
   });
   if (rows.length === 0) return { patients: [], sent: false };
 
-  const message = (list: string[]) => ["[미응답 안내] 설문 문자 발송 후 저장된 답변이 없습니다.", ...list].join("\n");
+  const message = (list: string[]) => ["[미제출 안내] 설문 문자 발송 후 아직 제출되지 않았습니다.", ...list].join("\n");
   const labels = rows.map((r) => r.label);
   const text = message(labels);
   if (dryRun) return { patients: labels, sent: false, text };
